@@ -13,7 +13,7 @@ import {
 	runCli,
 	signalExitCode,
 } from "@vulpi-apps/cli";
-import { stageBinary } from "../scripts/stage-cli-binaries.mjs";
+import { parseSha256Sums, stageBinary } from "../scripts/stage-cli-binaries.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 
@@ -23,7 +23,7 @@ test("@vulpi-apps/cli and platform packages have zero lifecycle install scripts"
 		.filter((d) => d.isDirectory() && (d.name === "cli" || d.name.startsWith("cli-")))
 		.map((d) => d.name);
 
-	assert.equal(pkgDirs.length, 9);
+	assert.equal(pkgDirs.length, 8);
 	for (const dirName of pkgDirs) {
 		const pkg = JSON.parse(
 			fs.readFileSync(path.join(ROOT, "packages", dirName, "package.json"), "utf8"),
@@ -34,7 +34,7 @@ test("@vulpi-apps/cli and platform packages have zero lifecycle install scripts"
 	}
 });
 
-test("@vulpi-apps/cli optionalDependencies pin all 8 targets to workspace version", () => {
+test("@vulpi-apps/cli optionalDependencies pin the 7 verified targets to workspace version", () => {
 	const cliPkg = JSON.parse(
 		fs.readFileSync(path.join(ROOT, "packages", "cli", "package.json"), "utf8"),
 	);
@@ -46,7 +46,6 @@ test("@vulpi-apps/cli optionalDependencies pin all 8 targets to workspace versio
 		"@vulpi-apps/cli-darwin-x64": CLI_VERSION,
 		"@vulpi-apps/cli-darwin-arm64": CLI_VERSION,
 		"@vulpi-apps/cli-win32-x64": CLI_VERSION,
-		"@vulpi-apps/cli-win32-arm64": CLI_VERSION,
 	});
 });
 
@@ -139,9 +138,14 @@ test("resolveTargetSpec maps all 8 supported platforms and rejects unsupported o
 		resolveTargetSpec({ platform: "win32", arch: "x64", libc: null }).packageName,
 		"@vulpi-apps/cli-win32-x64",
 	);
-	assert.equal(
-		resolveTargetSpec({ platform: "win32", arch: "arm64", libc: null }).packageName,
-		"@vulpi-apps/cli-win32-arm64",
+
+	assert.throws(
+		() => resolveTargetSpec({ platform: "win32", arch: "arm64", libc: null }),
+		(err) =>
+			err instanceof CliResolutionError &&
+			err.code === "UNSUPPORTED_PLATFORM" &&
+			err.message.includes("Windows ARM64") &&
+			err.message.includes("VULPI_CLI_BINARY"),
 	);
 
 	assert.throws(
@@ -361,6 +365,14 @@ test("stage-cli-binaries validates ELF/Mach-O/PE magic headers and stages cleanl
 		assert.equal(
 			fs.existsSync(path.join(packagesRoot, "cli-linux-x64", "bin", "STAGED.json")),
 			true,
+		);
+
+		const sums = parseSha256Sums(
+			"c790f553fbf1047fdbd512208922bfaf3a6394f3d4d82e62db2dae731b7d55b6  vulpi-cli-v0.14.0-linux-x86_64.tar.gz\n",
+		);
+		assert.equal(
+			sums.get("vulpi-cli-v0.14.0-linux-x86_64.tar.gz"),
+			"c790f553fbf1047fdbd512208922bfaf3a6394f3d4d82e62db2dae731b7d55b6",
 		);
 	} finally {
 		fs.rmSync(tmpDir, { recursive: true, force: true });

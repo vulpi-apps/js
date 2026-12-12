@@ -2,9 +2,13 @@ node_modules/
 dist/
 packages/*/dist/
 packages/*/*.tsbuildinfo
+packages/cli-*/bin/vulpi
+packages/cli-*/bin/vulpi.exe
+packages/cli-*/bin/STAGED.json
 *.tsbuildinfo
 *.tgz
 .tmp-tarballs/
+.tmp-release/
 sbom.cdx.json
 *.log
 megalinter-reports/

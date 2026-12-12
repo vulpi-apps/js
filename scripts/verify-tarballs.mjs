@@ -268,7 +268,7 @@ function hostCliTargetSlug() {
 	return `${process.platform}-${process.arch}`;
 }
 
-async function verifyManagerCleanEnv(manager, registryUrl, packed, tmpRoot) {
+async function verifyManagerCleanEnv(manager, registryUrl, packed, tmpRoot, options = {}) {
 	const appDir = path.join(tmpRoot, `clean-${manager}`);
 	fs.mkdirSync(appDir, { recursive: true });
 	const installPackages = packed
@@ -326,7 +326,8 @@ async function verifyManagerCleanEnv(manager, registryUrl, packed, tmpRoot) {
 
 	// Verify platform-appropriate optional dependency was selected (resolving through npm/pnpm/yarn/bun store layout)
 	const hostSlug = hostCliTargetSlug();
-	if (["linux-x64", "linux-arm64", "linux-x64-musl", "linux-arm64-musl", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64"].includes(hostSlug)) {
+	let optPkgDir = null;
+	if (["linux-x64", "linux-arm64", "linux-x64-musl", "linux-arm64-musl", "darwin-x64", "darwin-arm64", "win32-x64"].includes(hostSlug)) {
 		const appRequire = createRequire(path.join(appDir, "package.json"));
 		const cliPkgJsonPath = appRequire.resolve("@vulpi-apps/cli/package.json");
 		const cliRequire = createRequire(cliPkgJsonPath);
@@ -335,6 +336,7 @@ async function verifyManagerCleanEnv(manager, registryUrl, packed, tmpRoot) {
 			fs.existsSync(optPkgJsonPath),
 			`[${manager}] Expected optionalDependency @vulpi-apps/cli-${hostSlug} to be installed`,
 		);
+		optPkgDir = path.dirname(optPkgJsonPath);
 	}
 
 	// Verify clean ESM imports and runtime SDK + plugin smoke inside isolated appDir
@@ -424,15 +426,54 @@ try {
 	assert.ok(binPath, `[${manager}] Expected CLI shim in ${binDir} (checked ${binCandidates.join(", ")})`);
 	const useWinBatchShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(binPath);
 
-	// 1. Unstaged binary failure diagnostic
-	const unstaged = spawnSync(binPath, ["--version"], {
-		cwd: appDir,
-		encoding: "utf8",
-		shell: useWinBatchShell,
-		env: { ...process.env, VULPI_CLI_BINARY: "", VULPI_CACHE_DIR: "" },
-	});
-	assert.notEqual(unstaged.status, 0, `[${manager}] Unstaged wrapper must fail`);
-	assert.match(unstaged.stderr, /not.*staged|VULPI_CLI_BINARY/i);
+	const isHostStaged = optPkgDir !== null && fs.existsSync(path.join(optPkgDir, "bin", "STAGED.json"));
+	if (options.requireRealCli) {
+		assert.ok(isHostStaged, `[${manager}] Expected real staged binary in @vulpi-apps/cli-${hostSlug}`);
+	}
+
+	if (isHostStaged) {
+		// 1a. Execute REAL staged native vulpi binary directly from installed optionalDependency
+		const realVer = await runChecked(binPath, ["--version"], {
+			cwd: appDir,
+			env: { ...process.env, VULPI_CLI_BINARY: "", VULPI_CACHE_DIR: "" },
+		});
+		assert.match(realVer.stdout, /vulpi 0\.14\.0/);
+
+		const realInfo = await runChecked(binPath, ["info"], {
+			cwd: appDir,
+			env: { ...process.env, VULPI_CLI_BINARY: "", VULPI_CACHE_DIR: "" },
+		});
+		assert.match(realInfo.stdout, /version:\s*0\.14\.0/);
+
+		const realDoctor = spawnSync(binPath, ["doctor", "--json"], {
+			cwd: appDir,
+			encoding: "utf8",
+			shell: useWinBatchShell,
+			env: { ...process.env, VULPI_CLI_BINARY: "", VULPI_CACHE_DIR: "" },
+		});
+		const doctorJson = JSON.parse(realDoctor.stdout);
+		assert.equal(doctorJson.command, "doctor");
+		assert.ok(Array.isArray(doctorJson.checks));
+
+		const realBadCmd = spawnSync(binPath, ["__nonexistent_subcommand__"], {
+			cwd: appDir,
+			encoding: "utf8",
+			shell: useWinBatchShell,
+			env: { ...process.env, VULPI_CLI_BINARY: "", VULPI_CACHE_DIR: "" },
+		});
+		assert.equal(realBadCmd.status, 2, `[${manager}] Real vulpi invalid command must exit 2`);
+		console.log(`[verify-tarballs] ${manager} real native vulpi v0.14.0 execution PASSED`);
+	} else {
+		// 1b. Unstaged binary failure diagnostic
+		const unstaged = spawnSync(binPath, ["--version"], {
+			cwd: appDir,
+			encoding: "utf8",
+			shell: useWinBatchShell,
+			env: { ...process.env, VULPI_CLI_BINARY: "", VULPI_CACHE_DIR: "" },
+		});
+		assert.notEqual(unstaged.status, 0, `[${manager}] Unstaged wrapper must fail`);
+		assert.match(unstaged.stderr, /not.*staged|VULPI_CLI_BINARY/i);
+	}
 
 	// 2. Stub binary via VULPI_CLI_BINARY
 	const stubDir = path.join(tmpRoot, `stub-${manager}`);
@@ -495,36 +536,38 @@ try {
 		}
 	}
 
-	// 5. Unix signal forwarding check (SIGTERM -> 128 + 15 = 143)
+	// 5. Unix signal forwarding check (SIGTERM -> 128 + 15 = 143, SIGINT -> 128 + 2 = 130)
 	if (process.platform !== "win32") {
-		const child = spawn(binPath, ["--wait-signal"], {
-			cwd: appDir,
-			env: { ...process.env, VULPI_CLI_BINARY: stubBin },
-			stdio: ["ignore", "pipe", "pipe"],
-		});
-		await new Promise((resolve, reject) => {
-			let buf = "";
-			const timer = setTimeout(() => reject(new Error("Timed out waiting for stub READY")), 5000);
-			child.stdout.on("data", (chunk) => {
-				buf += chunk.toString();
-				if (buf.includes("READY")) {
-					clearTimeout(timer);
-					resolve();
-				}
+		for (const sig of ["SIGTERM", "SIGINT"]) {
+			const child = spawn(binPath, ["--wait-signal"], {
+				cwd: appDir,
+				env: { ...process.env, VULPI_CLI_BINARY: stubBin },
+				stdio: ["ignore", "pipe", "pipe"],
 			});
-		});
-		child.kill("SIGTERM");
-		const exitCode = await new Promise((resolve, reject) => {
-			const t = setTimeout(() => {
-				child.kill("SIGKILL");
-				reject(new Error("Timed out waiting for wrapper to exit after SIGTERM"));
-			}, 5000);
-			child.once("exit", (code) => {
-				clearTimeout(t);
-				resolve(code);
+			await new Promise((resolve, reject) => {
+				let buf = "";
+				const timer = setTimeout(() => reject(new Error("Timed out waiting for stub READY")), 5000);
+				child.stdout.on("data", (chunk) => {
+					buf += chunk.toString();
+					if (buf.includes("READY")) {
+						clearTimeout(timer);
+						resolve();
+					}
+				});
 			});
-		});
-		assert.equal(exitCode, 128 + (os.constants.signals.SIGTERM ?? 15));
+			child.kill(sig);
+			const exitCode = await new Promise((resolve, reject) => {
+				const t = setTimeout(() => {
+					child.kill("SIGKILL");
+					reject(new Error(`Timed out waiting for wrapper to exit after ${sig}`));
+				}, 5000);
+				child.once("exit", (code) => {
+					clearTimeout(t);
+					resolve(code);
+				});
+			});
+			assert.equal(exitCode, 128 + (os.constants.signals[sig] ?? (sig === "SIGINT" ? 2 : 15)));
+		}
 	}
 
 	console.log(`[verify-tarballs] ${manager} (--ignore-scripts) clean-env checks PASSED`);
@@ -555,9 +598,11 @@ async function main() {
 	const args = process.argv.slice(2);
 	let managersArg = null;
 	let requireAll = false;
+	let requireRealCli = false;
 	for (let i = 0; i < args.length; i += 1) {
 		if (args[i] === "--managers") managersArg = args[++i];
 		else if (args[i] === "--require-all") requireAll = true;
+		else if (args[i] === "--require-real-cli") requireRealCli = true;
 	}
 
 	const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vulpi-tarball-verify-"));
@@ -581,7 +626,7 @@ async function main() {
 				console.log(`[verify-tarballs] Skipping unavailable package manager: ${mgr}`);
 				continue;
 			}
-			await verifyManagerCleanEnv(mgr, registry.registryUrl, packed, tmpRoot);
+			await verifyManagerCleanEnv(mgr, registry.registryUrl, packed, tmpRoot, { requireRealCli });
 			tested.push(mgr);
 		}
 		assert.ok(tested.length > 0, "At least one package manager must be tested");
