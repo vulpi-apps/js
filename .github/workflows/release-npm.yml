@@ -35,9 +35,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Node.js
-        # No cache is enabled; zizmor flags setup-node generically in tag-triggered publish workflows.
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 zizmor: ignore[cache-poisoning]
+      - name: Setup Node.js (v4; no cache is enabled)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # zizmor: ignore[cache-poisoning]
         with:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
