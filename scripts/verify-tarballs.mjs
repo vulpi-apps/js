@@ -344,13 +344,17 @@ async function verifyManagerCleanEnv(manager, registryUrl, packed, tmpRoot, opti
 	fs.writeFileSync(
 		smokeScript,
 		`import assert from "node:assert/strict";
-import { invoke, invokeBinary, createStreamChannel, app, getCurrentWindow, VulpiError } from "@vulpi-apps/api";
+import { invoke, invokeBinary, createStreamChannel, app, getCurrentWindow, convertFileSrc, paths, grants, VulpiError } from "@vulpi-apps/api";
+import { getCurrentWindow as getHostWindow } from "@vulpi-apps/window";
 import { invoke as sdkInvoke, fs as sdkFs } from "@vulpi-apps/sdk";
 import { fs as fsSub } from "@vulpi-apps/sdk/fs";
+import { getCurrentWindow as sdkWin } from "@vulpi-apps/sdk/window";
+import { opener as sdkOpener } from "@vulpi-apps/sdk/opener";
+import { idle as sdkIdle } from "@vulpi-apps/sdk/idle";
 import { createMockBridge, assertCapabilityDenied } from "@vulpi-apps/test";
 import { vulpiVitePlugin } from "@vulpi-apps/vite-plugin";
 import { definePlugin } from "@vulpi-apps/plugin-sdk";
-import { createAutomationSession } from "@vulpi-apps/automation";
+import { createAutomationSession, createWebDriverSession } from "@vulpi-apps/automation";
 import { fs as pluginFs } from "@vulpi-apps/plugin-fs";
 import { storage } from "@vulpi-apps/plugin-storage";
 import { http } from "@vulpi-apps/plugin-http";
@@ -362,14 +366,24 @@ import { oauth } from "@vulpi-apps/plugin-oauth";
 import { power } from "@vulpi-apps/plugin-power";
 import { connectivity } from "@vulpi-apps/plugin-connectivity";
 import { printing } from "@vulpi-apps/plugin-printing";
+import { opener } from "@vulpi-apps/plugin-opener";
+import { idle } from "@vulpi-apps/plugin-idle";
 
 assert.equal(sdkFs, fsSub);
+assert.equal(sdkOpener, opener);
+assert.equal(sdkIdle, idle);
+assert.equal(typeof sdkWin, "function");
 assert.equal(typeof vulpiVitePlugin, "function");
 assert.equal(typeof definePlugin, "function");
 assert.equal(typeof createAutomationSession, "function");
+assert.equal(typeof createWebDriverSession, "function");
+assert.equal(convertFileSrc("/tmp/my song.mp3"), "asset://localhost/tmp/my%20song.mp3");
 
 const mock = createMockBridge({
 	"app.info": () => '{"name":"smoke","version":"0.14.0"}',
+	"paths.app_data_dir": () => "/home/u/.local/share/smoke",
+	"grant.list": () => "[]",
+	"window.is_focused": () => "true",
 	"fs.read": (p) => "content:" + p,
 	"storage.has": () => "true",
 	"http.request": () => '{"status_code":200,"headers":{},"body":"ok"}',
@@ -381,11 +395,16 @@ const mock = createMockBridge({
 	"power.status": () => '{"on_ac":true,"on_battery":false,"battery_percent":100,"charging":false}',
 	"connectivity.status": () => '{"online":true,"interfaces":[]}',
 	"printing.print": () => "ok",
+	"opener.open_url": () => "ok",
+	"idle.user_idle_ms": () => "1250",
 	"echo.bin": (envJson) => envJson,
 });
 const uninstall = mock.install();
 try {
 	assert.equal((await app.info()).name, "smoke");
+	assert.equal(await paths.appDataDir(), "/home/u/.local/share/smoke");
+	assert.deepEqual(await grants.list(), []);
+	assert.equal(await getHostWindow().isFocused(), true);
 	assert.equal(await sdkInvoke("fs.read", "a.txt"), "content:a.txt");
 	assert.equal(await pluginFs.read("a.txt"), "content:a.txt");
 	assert.equal(await storage.has("k"), true);
@@ -398,6 +417,8 @@ try {
 	assert.equal((await power.status()).on_ac, true);
 	assert.equal((await connectivity.status()).online, true);
 	assert.equal(await printing.print(), "ok");
+	await opener.openUrl("https://example.com");
+	assert.equal(await idle.userIdleMs(), 1250);
 	const binRes = await invokeBinary("echo.bin", new Uint8Array([1, 2, 3]), "application/octet-stream");
 	assert.ok(String(binRes).includes('"total_bytes":3'));
 	await assertCapabilityDenied(() => invoke("window.set_title", "{}"), undefined).catch(async () => {

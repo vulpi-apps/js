@@ -999,6 +999,218 @@ export function createInvoker(): VulpiInvoker {
 	};
 }
 
+const FORBIDDEN_ASSET_PROTOCOLS = new Set([
+	"http",
+	"https",
+	"file",
+	"about",
+	"javascript",
+	"data",
+	"vbscript",
+	"blob",
+	"ws",
+	"wss",
+	"ftp",
+]);
+
+/**
+ * Converts a local filesystem path into a custom-scheme URL served by the Vulpi
+ * WebView host (default `asset://localhost/...`).
+ */
+export function convertFileSrc(filePath: string, protocol = "asset"): string {
+	if (typeof filePath !== "string" || filePath.trim().length === 0) {
+		throw new VulpiError("invalid_argument", "convertFileSrc: filePath must be a non-empty string");
+	}
+	if (filePath.includes("\0") || filePath.includes("\n") || filePath.includes("\r")) {
+		throw new VulpiError("invalid_argument", "convertFileSrc: filePath contains invalid control characters");
+	}
+	const scheme = typeof protocol === "string" ? protocol.trim().toLowerCase() : "";
+	if (!/^[a-z][a-z0-9+.-]*$/.test(scheme) || FORBIDDEN_ASSET_PROTOCOLS.has(scheme)) {
+		throw new VulpiError("invalid_argument", `convertFileSrc: invalid protocol "${protocol}"`);
+	}
+	const normalized = filePath.replace(/\\/g, "/");
+	const segments = normalized.split("/").filter((seg) => seg.length > 0);
+	const encodedPath = segments.map((seg) => encodeURIComponent(seg)).join("/");
+	return `${scheme}://localhost/${encodedPath}`;
+}
+
+export interface RegisterAssetOptions {
+	mimeType?: string;
+	webviewId?: string;
+	maxAgeSeconds?: number;
+}
+
+export async function registerAssetUrl(
+	filePath: string,
+	mimeTypeOrOptions?: string | RegisterAssetOptions,
+): Promise<string> {
+	if (typeof filePath !== "string" || filePath.trim().length === 0) {
+		throw new VulpiError("invalid_argument", "registerAssetUrl: filePath must be a non-empty string");
+	}
+	const opts: RegisterAssetOptions =
+		typeof mimeTypeOrOptions === "string"
+			? { mimeType: mimeTypeOrOptions }
+			: (mimeTypeOrOptions ?? {});
+	const raw = await invoke<unknown>(
+		"asset.register",
+		JSON.stringify({
+			path: filePath,
+			...(opts.mimeType ? { mime_type: opts.mimeType } : {}),
+			...(opts.webviewId ? { webview_id: opts.webviewId } : {}),
+			...(opts.maxAgeSeconds !== undefined ? { max_age_seconds: opts.maxAgeSeconds } : {}),
+		}),
+	);
+	if (typeof raw === "string") {
+		if (raw.startsWith("{")) {
+			const parsed = parseJsonResponse<{ url?: string }>(raw, "asset.register");
+			if (typeof parsed.url === "string" && parsed.url.length > 0) {
+				return parsed.url;
+			}
+		}
+		return raw;
+	}
+	const parsed = parseJsonResponse<{ url?: string }>(raw, "asset.register");
+	if (typeof parsed.url !== "string" || parsed.url.length === 0) {
+		throw new VulpiError("invalid_response", "asset.register: missing url in response", {
+			cause: raw,
+		});
+	}
+	return parsed.url;
+}
+
+export async function revokeAssetUrl(urlOrPath: string): Promise<boolean> {
+	if (typeof urlOrPath !== "string" || urlOrPath.trim().length === 0) {
+		throw new VulpiError("invalid_argument", "revokeAssetUrl: urlOrPath must be a non-empty string");
+	}
+	const raw = await invoke<unknown>(
+		"asset.revoke",
+		JSON.stringify({ target: urlOrPath }),
+	);
+	return raw === true || raw === "true" || raw === "ok";
+}
+
+function requirePathArg(value: unknown, caller: string): string {
+	if (typeof value !== "string" || value.length === 0) {
+		throw new VulpiError("invalid_argument", `${caller}: path must be a non-empty string`);
+	}
+	if (value.includes("\n") || value.includes("\r") || value.includes("\0")) {
+		throw new VulpiError("invalid_argument", `${caller}: path contains invalid characters`);
+	}
+	return value;
+}
+
+export const paths = {
+	async resolveResource(resourcePath: string): Promise<string> {
+		requirePathArg(resourcePath, "paths.resolve_resource");
+		return invoke<string>("paths.resolve_resource", resourcePath);
+	},
+	async resourceDir(): Promise<string> {
+		return invoke<string>("paths.resource_dir");
+	},
+	async executableDir(): Promise<string> {
+		return invoke<string>("paths.executable_dir");
+	},
+	async appDataDir(): Promise<string> {
+		return invoke<string>("paths.app_data_dir");
+	},
+	async appConfigDir(): Promise<string> {
+		return invoke<string>("paths.app_config_dir");
+	},
+	async appCacheDir(): Promise<string> {
+		return invoke<string>("paths.app_cache_dir");
+	},
+	async appLogDir(): Promise<string> {
+		return invoke<string>("paths.app_log_dir");
+	},
+	async homeDir(): Promise<string> {
+		return invoke<string>("paths.home_dir");
+	},
+	async tempDir(): Promise<string> {
+		return invoke<string>("paths.temp_dir");
+	},
+} as const;
+
+export type PathsClient = typeof paths;
+
+export interface GrantCheckOptions {
+	path: string;
+	mode?: "read" | "write" | "read_write" | "dir";
+	webviewId?: string;
+}
+
+export interface GrantEntry {
+	id: string;
+	path: string;
+	mode: "read" | "write" | "read_write" | "dir" | string;
+	persistent: boolean;
+	webview_id?: string;
+	expires_at?: number | null;
+}
+
+export async function checkGrant(
+	pathOrOptions: string | GrantCheckOptions,
+	mode: GrantCheckOptions["mode"] = "read",
+): Promise<boolean> {
+	const opts: GrantCheckOptions =
+		typeof pathOrOptions === "string"
+			? { path: pathOrOptions, mode }
+			: pathOrOptions;
+	if (!opts || typeof opts.path !== "string" || opts.path.length === 0) {
+		throw new VulpiError("invalid_argument", "grant.check: path must be a non-empty string");
+	}
+	const raw = await invoke<unknown>(
+		"grant.check",
+		JSON.stringify({
+			path: opts.path,
+			mode: opts.mode ?? "read",
+			...(opts.webviewId ? { webview_id: opts.webviewId } : {}),
+		}),
+	);
+	if (typeof raw === "boolean") return raw;
+	if (raw === "true") return true;
+	if (raw === "false") return false;
+	const parsed = parseJsonResponse<{ granted?: boolean }>(raw, "grant.check");
+	return Boolean(parsed.granted);
+}
+
+export async function listGrants(): Promise<GrantEntry[]> {
+	const raw = await invoke<unknown>("grant.list");
+	let parsed: unknown = raw;
+	if (typeof raw === "string") {
+		try {
+			parsed = JSON.parse(raw);
+		} catch (cause) {
+			throw new VulpiError("invalid_response", "grant.list: bridge returned invalid JSON", { cause });
+		}
+	}
+	if (Array.isArray(parsed)) {
+		return parsed as GrantEntry[];
+	}
+	if (parsed && typeof parsed === "object" && Array.isArray((parsed as { grants?: unknown }).grants)) {
+		return (parsed as { grants: GrantEntry[] }).grants;
+	}
+	throw new VulpiError("invalid_response", "grant.list: expected array of grants", { cause: raw });
+}
+
+export async function revokeGrant(grantIdOrPath: string): Promise<boolean> {
+	if (typeof grantIdOrPath !== "string" || grantIdOrPath.length === 0) {
+		throw new VulpiError("invalid_argument", "grant.revoke: grantIdOrPath must be a non-empty string");
+	}
+	const raw = await invoke<unknown>(
+		"grant.revoke",
+		JSON.stringify({ id: grantIdOrPath }),
+	);
+	return raw === true || raw === "true" || raw === "ok";
+}
+
+export const grants = {
+	check: checkGrant,
+	list: listGrants,
+	revoke: revokeGrant,
+} as const;
+
+export type GrantsClient = typeof grants;
+
 declare global {
 	interface Window {
 		__vulpi__?: VulpiBridge;

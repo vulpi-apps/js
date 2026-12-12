@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { VulpiError } from "@vulpi-apps/api";
+import { getCurrentWindow as getApiSubpathWindow } from "@vulpi-apps/api/window";
+import { getCurrentWindow as getSdkSubpathWindow } from "@vulpi-apps/sdk/window";
+import { createMockBridge } from "@vulpi-apps/test";
+import { getCurrentWindow, getWindow } from "@vulpi-apps/window";
+
+test("@vulpi-apps/window binds all 22 window_host commands and move/resize events", async () => {
+	assert.equal(getApiSubpathWindow, getCurrentWindow);
+	assert.equal(getSdkSubpathWindow, getCurrentWindow);
+
+	const mock = createMockBridge({
+		"window.show": () => "ok",
+		"window.hide": () => "ok",
+		"window.focus": () => "ok",
+		"window.is_focused": () => "true",
+		"window.set_size": () => "ok",
+		"window.set_position": () => "ok",
+		"window.maximize": () => "ok",
+		"window.unmaximize": () => "ok",
+		"window.minimize": () => "ok",
+		"window.is_maximized": () => "false",
+		"window.is_minimized": () => "false",
+		"window.is_fullscreen": () => "true",
+		"window.set_fullscreen": () => "ok",
+		"window.inner_size": () => JSON.stringify({ width: 1280, height: 800 }),
+		"window.outer_size": () => JSON.stringify({ width: 1300, height: 840 }),
+		"window.outer_position": () => JSON.stringify({ x: 100, y: 50 }),
+		"window.scale_factor": () => "2",
+		"window.available_monitors": () =>
+			JSON.stringify([
+				{
+					name: "eDP-1",
+					x: 0,
+					y: 0,
+					width: 2560,
+					height: 1600,
+					scale_factor: 2,
+					is_primary: true,
+				},
+			]),
+		"window.primary_monitor": () =>
+			JSON.stringify({
+				name: "eDP-1",
+				x: 0,
+				y: 0,
+				width: 2560,
+				height: 1600,
+				scale_factor: 2,
+				is_primary: true,
+			}),
+		"window.open_devtools": () => "ok",
+		"window.gdk_backend": () => "wayland",
+		"window.close": () => "ok",
+	});
+	const uninstall = mock.install();
+	try {
+		const win = getCurrentWindow({ label: "main", windowId: 0 });
+		assert.equal(win.label, "main");
+		assert.equal(win.windowId, 0);
+
+		await win.show();
+		await win.hide();
+		await win.setFocus();
+		assert.equal(await win.isFocused(), true);
+		await win.setSize({ width: 1024, height: 768 }, true);
+		await win.setSize(800, 600, false);
+		await win.setPosition({ x: 10, y: 20 });
+		await win.setPosition(30, 40, false);
+		await win.maximize();
+		await win.unmaximize();
+		await win.minimize();
+		assert.equal(await win.isMaximized(), false);
+		assert.equal(await win.isMinimized(), false);
+		assert.equal(await win.isFullscreen(), true);
+		await win.setFullscreen(false);
+		assert.deepEqual(await win.innerSize(), { width: 1280, height: 800 });
+		assert.deepEqual(await win.outerSize(), { width: 1300, height: 840 });
+		assert.deepEqual(await win.outerPosition(), { x: 100, y: 50 });
+		assert.equal(await win.scaleFactor(), 2);
+
+		const monitors = await win.availableMonitors();
+		assert.equal(monitors.length, 1);
+		assert.equal(monitors[0].name, "eDP-1");
+		const primary = await win.primaryMonitor();
+		assert.equal(primary?.is_primary, true);
+
+		await win.openDevtools();
+		assert.equal(await win.gdkBackend(), "wayland");
+		await win.close();
+
+		const win2 = getWindow(2);
+		await win2.show();
+		assert.equal(
+			mock.calls.some(
+				(c) =>
+					c.type === "invoke" &&
+					c.command === "window.show" &&
+					c.args === JSON.stringify({ window_id: 2 }),
+			),
+			true,
+		);
+
+		const moved = [];
+		const resized = [];
+		const offMove = win.onMoved((pos) => moved.push(pos));
+		const offResize = win.onResized((sz) => resized.push(sz));
+		await mock.emit("window:moved", JSON.stringify({ x: 120, y: 240 }));
+		await mock.emit("window:resized", { width: 1440, height: 900 });
+		assert.deepEqual(moved, [{ x: 120, y: 240 }]);
+		assert.deepEqual(resized, [{ width: 1440, height: 900 }]);
+		offMove();
+		offResize();
+
+		await assert.rejects(
+			win.setSize(0, 100),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
+		await assert.rejects(
+			win.setPosition(Number.NaN, 0),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
+	} finally {
+		uninstall();
+	}
+});

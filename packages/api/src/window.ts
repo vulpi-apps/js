@@ -1,0 +1,320 @@
+import { emit, invoke, listen, VulpiError, type Unsubscribe, type VulpiHandler } from "./index.js";
+
+export interface WindowSize {
+	width: number;
+	height: number;
+}
+
+export interface WindowPosition {
+	x: number;
+	y: number;
+}
+
+export interface MonitorInfo {
+	name: string;
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+	scale_factor: number;
+	is_primary: boolean;
+}
+
+export type GdkBackend = "x11" | "wayland" | "macos" | "windows" | string;
+
+export interface WindowOptions {
+	label?: string;
+	windowId?: number;
+}
+
+export interface WindowHandle {
+	readonly label: string;
+	readonly windowId: number;
+	show(): Promise<void>;
+	hide(): Promise<void>;
+	setFocus(): Promise<void>;
+	focus(): Promise<void>;
+	isFocused(): Promise<boolean>;
+	setSize(size: WindowSize, logical?: boolean): Promise<void>;
+	setSize(width: number, height: number, logical?: boolean): Promise<void>;
+	setPosition(position: WindowPosition, logical?: boolean): Promise<void>;
+	setPosition(x: number, y: number, logical?: boolean): Promise<void>;
+	maximize(): Promise<void>;
+	unmaximize(): Promise<void>;
+	minimize(): Promise<void>;
+	isMaximized(): Promise<boolean>;
+	isMinimized(): Promise<boolean>;
+	isFullscreen(): Promise<boolean>;
+	setFullscreen(fullscreen: boolean): Promise<void>;
+	innerSize(): Promise<WindowSize>;
+	outerSize(): Promise<WindowSize>;
+	outerPosition(): Promise<WindowPosition>;
+	scaleFactor(): Promise<number>;
+	availableMonitors(): Promise<MonitorInfo[]>;
+	primaryMonitor(): Promise<MonitorInfo | null>;
+	openDevtools(): Promise<void>;
+	gdkBackend(): Promise<GdkBackend>;
+	close(): Promise<void>;
+	onMoved(handler: VulpiHandler<WindowPosition>): Unsubscribe;
+	onResized(handler: VulpiHandler<WindowSize>): Unsubscribe;
+	emit(event: string, payload?: unknown): Promise<void>;
+}
+
+function parseBool(raw: unknown, caller: string): boolean {
+	if (typeof raw === "boolean") return raw;
+	if (typeof raw === "string") {
+		const normalized = raw.trim().toLowerCase();
+		if (normalized === "true" || normalized === "1") return true;
+		if (normalized === "false" || normalized === "0") return false;
+	}
+	throw new VulpiError("invalid_response", `${caller}: expected boolean result`, { cause: raw });
+}
+
+function parseNumber(raw: unknown, caller: string): number {
+	if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+	if (typeof raw === "string" && raw.trim().length > 0) {
+		const n = Number(raw.trim());
+		if (Number.isFinite(n)) return n;
+	}
+	throw new VulpiError("invalid_response", `${caller}: expected numeric result`, { cause: raw });
+}
+
+function parseJson<T>(raw: unknown, caller: string): T {
+	if (typeof raw === "string") {
+		try {
+			return JSON.parse(raw) as T;
+		} catch (cause) {
+			throw new VulpiError("invalid_response", `${caller}: bridge returned invalid JSON`, { cause });
+		}
+	}
+	if (raw !== null && typeof raw === "object") {
+		return raw as T;
+	}
+	throw new VulpiError("invalid_response", `${caller}: unexpected non-JSON response`, { cause: raw });
+}
+
+function windowIdPayload(windowId: number): string {
+	return JSON.stringify({ window_id: windowId });
+}
+
+function normalizePositionPayload(raw: unknown): WindowPosition {
+	const obj = parseJson<Partial<WindowPosition>>(raw, "window:moved");
+	return {
+		x: typeof obj.x === "number" ? obj.x : Number(obj.x ?? 0),
+		y: typeof obj.y === "number" ? obj.y : Number(obj.y ?? 0),
+	};
+}
+
+function normalizeSizePayload(raw: unknown): WindowSize {
+	const obj = parseJson<Partial<WindowSize>>(raw, "window:resized");
+	return {
+		width: typeof obj.width === "number" ? obj.width : Number(obj.width ?? 0),
+		height: typeof obj.height === "number" ? obj.height : Number(obj.height ?? 0),
+	};
+}
+
+export function getCurrentWindow(labelOrOptions: string | WindowOptions = "main"): WindowHandle {
+	let label = "main";
+	let windowId = 0;
+
+	if (typeof labelOrOptions === "string") {
+		if (labelOrOptions.length === 0) {
+			throw new VulpiError("invalid_argument", "getCurrentWindow: label must be a non-empty string");
+		}
+		label = labelOrOptions;
+	} else if (labelOrOptions && typeof labelOrOptions === "object") {
+		label = labelOrOptions.label ?? "main";
+		if (typeof label !== "string" || label.length === 0) {
+			throw new VulpiError("invalid_argument", "getCurrentWindow: label must be a non-empty string");
+		}
+		if (labelOrOptions.windowId !== undefined) {
+			if (!Number.isInteger(labelOrOptions.windowId) || labelOrOptions.windowId < 0) {
+				throw new VulpiError(
+					"invalid_argument",
+					"getCurrentWindow: windowId must be a non-negative integer",
+				);
+			}
+			windowId = labelOrOptions.windowId;
+		}
+	}
+
+	async function setSizeImpl(
+		sizeOrWidth: WindowSize | number,
+		logicalOrHeight?: boolean | number,
+		maybeLogical?: boolean,
+	): Promise<void> {
+		let width: number;
+		let height: number;
+		let logical = true;
+		if (typeof sizeOrWidth === "number") {
+			width = sizeOrWidth;
+			height = Number(logicalOrHeight);
+			logical = maybeLogical ?? true;
+		} else {
+			if (!sizeOrWidth || typeof sizeOrWidth !== "object") {
+				throw new VulpiError("invalid_argument", "window.setSize: size must be an object or numbers");
+			}
+			width = sizeOrWidth.width;
+			height = sizeOrWidth.height;
+			logical = typeof logicalOrHeight === "boolean" ? logicalOrHeight : true;
+		}
+		if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) {
+			throw new VulpiError(
+				"invalid_argument",
+				"window.setSize: width and height must be positive numbers",
+			);
+		}
+		await invoke(
+			"window.set_size",
+			JSON.stringify({ window_id: windowId, width, height, logical }),
+		);
+	}
+
+	async function setPositionImpl(
+		posOrX: WindowPosition | number,
+		logicalOrY?: boolean | number,
+		maybeLogical?: boolean,
+	): Promise<void> {
+		let x: number;
+		let y: number;
+		let logical = true;
+		if (typeof posOrX === "number") {
+			x = posOrX;
+			y = Number(logicalOrY);
+			logical = maybeLogical ?? true;
+		} else {
+			if (!posOrX || typeof posOrX !== "object") {
+				throw new VulpiError(
+					"invalid_argument",
+					"window.setPosition: position must be an object or numbers",
+				);
+			}
+			x = posOrX.x;
+			y = posOrX.y;
+			logical = typeof logicalOrY === "boolean" ? logicalOrY : true;
+		}
+		if (!Number.isFinite(x) || !Number.isFinite(y)) {
+			throw new VulpiError("invalid_argument", "window.setPosition: x and y must be finite numbers");
+		}
+		await invoke(
+			"window.set_position",
+			JSON.stringify({ window_id: windowId, x, y, logical }),
+		);
+	}
+
+	return {
+		label,
+		windowId,
+		async show() {
+			await invoke("window.show", windowIdPayload(windowId));
+		},
+		async hide() {
+			await invoke("window.hide", windowIdPayload(windowId));
+		},
+		async setFocus() {
+			await invoke("window.focus", windowIdPayload(windowId));
+		},
+		async focus() {
+			await invoke("window.focus", windowIdPayload(windowId));
+		},
+		async isFocused() {
+			const raw = await invoke<unknown>("window.is_focused", windowIdPayload(windowId));
+			return parseBool(raw, "window.is_focused");
+		},
+		setSize: setSizeImpl as WindowHandle["setSize"],
+		setPosition: setPositionImpl as WindowHandle["setPosition"],
+		async maximize() {
+			await invoke("window.maximize", windowIdPayload(windowId));
+		},
+		async unmaximize() {
+			await invoke("window.unmaximize", windowIdPayload(windowId));
+		},
+		async minimize() {
+			await invoke("window.minimize", windowIdPayload(windowId));
+		},
+		async isMaximized() {
+			const raw = await invoke<unknown>("window.is_maximized", windowIdPayload(windowId));
+			return parseBool(raw, "window.is_maximized");
+		},
+		async isMinimized() {
+			const raw = await invoke<unknown>("window.is_minimized", windowIdPayload(windowId));
+			return parseBool(raw, "window.is_minimized");
+		},
+		async isFullscreen() {
+			const raw = await invoke<unknown>("window.is_fullscreen", windowIdPayload(windowId));
+			return parseBool(raw, "window.is_fullscreen");
+		},
+		async setFullscreen(fullscreen: boolean) {
+			await invoke(
+				"window.set_fullscreen",
+				JSON.stringify({ window_id: windowId, fullscreen: Boolean(fullscreen) }),
+			);
+		},
+		async innerSize() {
+			const raw = await invoke<unknown>("window.inner_size", windowIdPayload(windowId));
+			return parseJson<WindowSize>(raw, "window.inner_size");
+		},
+		async outerSize() {
+			const raw = await invoke<unknown>("window.outer_size", windowIdPayload(windowId));
+			return parseJson<WindowSize>(raw, "window.outer_size");
+		},
+		async outerPosition() {
+			const raw = await invoke<unknown>("window.outer_position", windowIdPayload(windowId));
+			return parseJson<WindowPosition>(raw, "window.outer_position");
+		},
+		async scaleFactor() {
+			const raw = await invoke<unknown>("window.scale_factor", windowIdPayload(windowId));
+			return parseNumber(raw, "window.scale_factor");
+		},
+		async availableMonitors() {
+			const raw = await invoke<unknown>("window.available_monitors", windowIdPayload(windowId));
+			const parsed = parseJson<unknown>(raw, "window.available_monitors");
+			if (!Array.isArray(parsed)) {
+				throw new VulpiError("invalid_response", "window.available_monitors: expected array", {
+					cause: raw,
+				});
+			}
+			return parsed as MonitorInfo[];
+		},
+		async primaryMonitor() {
+			const raw = await invoke<unknown>("window.primary_monitor", windowIdPayload(windowId));
+			if (raw === null || raw === "null" || raw === "") {
+				return null;
+			}
+			return parseJson<MonitorInfo>(raw, "window.primary_monitor");
+		},
+		async openDevtools() {
+			await invoke("window.open_devtools", windowIdPayload(windowId));
+		},
+		async gdkBackend() {
+			const raw = await invoke<unknown>("window.gdk_backend", windowIdPayload(windowId));
+			return String(raw ?? "");
+		},
+		async close() {
+			await invoke("window.close", windowIdPayload(windowId));
+		},
+		onMoved(handler: VulpiHandler<WindowPosition>): Unsubscribe {
+			if (typeof handler !== "function") {
+				throw new VulpiError("invalid_argument", "window.onMoved: handler must be a function");
+			}
+			return listen<unknown>("window:moved", (raw) => {
+				handler(normalizePositionPayload(raw));
+			});
+		},
+		onResized(handler: VulpiHandler<WindowSize>): Unsubscribe {
+			if (typeof handler !== "function") {
+				throw new VulpiError("invalid_argument", "window.onResized: handler must be a function");
+			}
+			return listen<unknown>("window:resized", (raw) => {
+				handler(normalizeSizePayload(raw));
+			});
+		},
+		async emit(event: string, payload?: unknown) {
+			await emit(event, payload);
+		},
+	};
+}
+
+export function getWindow(windowId: number): WindowHandle {
+	return getCurrentWindow({ windowId });
+}

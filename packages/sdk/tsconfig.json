@@ -9,10 +9,13 @@
     { "path": "../plugin-fs" },
     { "path": "../plugin-http" },
     { "path": "../plugin-i18n" },
+    { "path": "../plugin-idle" },
     { "path": "../plugin-log" },
+    { "path": "../plugin-opener" },
     { "path": "../plugin-os" },
     { "path": "../plugin-storage" },
-    { "path": "../test" }
+    { "path": "../test" },
+    { "path": "../window" }
   ],
   "include": ["src"]
 }

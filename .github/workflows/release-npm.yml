@@ -111,6 +111,7 @@ jobs:
             "vulpi-apps-cli-darwin-arm64-${ver}.tgz"
             "vulpi-apps-cli-win32-x64-${ver}.tgz"
             "vulpi-apps-api-${ver}.tgz"
+            "vulpi-apps-window-${ver}.tgz"
             "vulpi-apps-vite-plugin-${ver}.tgz"
             "vulpi-apps-cli-${ver}.tgz"
             "vulpi-apps-plugin-sdk-${ver}.tgz"
@@ -127,6 +128,8 @@ jobs:
             "vulpi-apps-plugin-power-${ver}.tgz"
             "vulpi-apps-plugin-connectivity-${ver}.tgz"
             "vulpi-apps-plugin-printing-${ver}.tgz"
+            "vulpi-apps-plugin-opener-${ver}.tgz"
+            "vulpi-apps-plugin-idle-${ver}.tgz"
             "vulpi-apps-sdk-${ver}.tgz"
           )
           for name in "${ordered[@]}"; do

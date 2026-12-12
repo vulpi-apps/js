@@ -34,6 +34,18 @@
     "./http": {
       "types": "./dist/http.d.ts",
       "import": "./dist/http.js"
+    },
+    "./window": {
+      "types": "./dist/window.d.ts",
+      "import": "./dist/window.js"
+    },
+    "./opener": {
+      "types": "./dist/opener.d.ts",
+      "import": "./dist/opener.js"
+    },
+    "./idle": {
+      "types": "./dist/idle.d.ts",
+      "import": "./dist/idle.js"
     }
   },
   "files": [
@@ -46,10 +58,13 @@
     "@vulpi-apps/plugin-fs": "0.14.0",
     "@vulpi-apps/plugin-http": "0.14.0",
     "@vulpi-apps/plugin-i18n": "0.14.0",
+    "@vulpi-apps/plugin-idle": "0.14.0",
     "@vulpi-apps/plugin-log": "0.14.0",
+    "@vulpi-apps/plugin-opener": "0.14.0",
     "@vulpi-apps/plugin-os": "0.14.0",
     "@vulpi-apps/plugin-storage": "0.14.0",
-    "@vulpi-apps/test": "0.14.0"
+    "@vulpi-apps/test": "0.14.0",
+    "@vulpi-apps/window": "0.14.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
