@@ -35,6 +35,18 @@ off();
 await emit("ui.ready");
 ```
 
+Streaming channels wrap `listen` with a settable handler and explicit close:
+
+```ts
+import { createChannel } from "@vulpi-apps/sdk";
+
+const channel = createChannel<{ v: number }>("window.ready");
+channel.onmessage = (payload) => console.log(payload.v);
+channel.closed; // false
+channel.close(); // unsubscribes once; later payloads are dropped
+channel.close(); // safe no-op
+```
+
 Without a bridge, `invoke`/`emit` reject and `listen`/`getBridge` throw:
 
 ```ts
@@ -108,6 +120,7 @@ Paths and storage keys must fit on the first payload line (no newlines), storage
 |---|---|
 | `invoke(command, args?)` | `Promise<T>` via `bridge.invoke`; throws `VulpiError(bridge_unavailable)` with no bridge, `invalid_argument` for an empty command |
 | `listen(event, handler)` | Returns an unsubscribe function; calling it removes the handler (idempotent), including for async bridge cleanups |
+| `Channel` / `createChannel(event)` | Streaming wrapper over `listen`: set `onmessage`, check `closed`, call `close()` to unsubscribe once; payloads after close are dropped; empty event throws `invalid_argument` |
 | `emit(event, payload?)` | `Promise<void>` via `bridge.emit` |
 | `getBridge()` / `isBridgeAvailable()` | Resolve `window.__vulpi__` (or `globalThis.__vulpi__`) |
 | `createMockBridge(handlers?)` | In-memory `VulpiBridge` + `install()`, `calls`, `listenerCount()`, `clearCalls()` |
