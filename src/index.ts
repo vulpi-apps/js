@@ -125,6 +125,43 @@ export function listen<TPayload = unknown>(
   };
 }
 
+/**
+ * Streaming channel over `listen`: subscribes on construction and forwards
+ * payloads in delivery order to the settable `onmessage` handler. `close()`
+ * unsubscribes exactly once (idempotent); payloads after close are dropped.
+ */
+export class Channel<TPayload = unknown> {
+  onmessage: VulpiHandler<TPayload> | null = null;
+  readonly event: string;
+  #unsubscribe: Unsubscribe;
+  #closed = false;
+
+  constructor(event: string) {
+    if (typeof event !== "string" || event.length === 0) {
+      throw new VulpiError("invalid_argument", "Channel: event must be a non-empty string");
+    }
+    this.event = event;
+    this.#unsubscribe = listen<TPayload>(event, (payload) => {
+      if (this.#closed) return;
+      this.onmessage?.(payload);
+    });
+  }
+
+  get closed(): boolean {
+    return this.#closed;
+  }
+
+  close(): void {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.#unsubscribe();
+  }
+}
+
+export function createChannel<TPayload = unknown>(event: string): Channel<TPayload> {
+  return new Channel<TPayload>(event);
+}
+
 export async function emit(event: string, payload?: unknown): Promise<void> {
   if (typeof event !== "string" || event.length === 0) {
     throw new VulpiError("invalid_argument", "emit: event must be a non-empty string");

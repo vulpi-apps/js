@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  Channel,
   VulpiError,
+  createChannel,
   createMockBridge,
   emit,
   getBridge,
@@ -82,6 +84,78 @@ test("listen receives emit payload and unsubscribe cleans up (idempotent)", asyn
     assert.equal(mock.listenerCount("ready"), 0);
     await emit("ready", { v: 3 });
     assert.deepEqual(seen, [{ v: 1 }, { v: 2 }]);
+  } finally {
+    uninstall();
+  }
+});
+
+test("Channel delivers payloads in order via onmessage", async () => {
+  cleanGlobal();
+  const mock = createMockBridge();
+  const uninstall = mock.install();
+  try {
+    const seen = [];
+    const channel = createChannel("tick");
+    assert.ok(channel instanceof Channel);
+    assert.equal(channel.event, "tick");
+    assert.equal(channel.closed, false);
+    channel.onmessage = (p) => seen.push(p);
+    await mock.emit("tick", 1);
+    await emit("tick", 2);
+    await mock.emit("tick", 3);
+    assert.deepEqual(seen, [1, 2, 3]);
+    channel.close();
+  } finally {
+    uninstall();
+  }
+});
+
+test("Channel close drops listenerCount and double close is safe", async () => {
+  cleanGlobal();
+  const mock = createMockBridge();
+  const uninstall = mock.install();
+  try {
+    const channel = new Channel("tick");
+    assert.equal(mock.listenerCount("tick"), 1);
+    channel.close();
+    assert.equal(channel.closed, true);
+    assert.equal(mock.listenerCount("tick"), 0);
+    channel.close();
+    assert.equal(channel.closed, true);
+    assert.equal(mock.listenerCount("tick"), 0);
+  } finally {
+    uninstall();
+  }
+});
+
+test("Channel post-close emit delivers nothing", async () => {
+  cleanGlobal();
+  const mock = createMockBridge();
+  const uninstall = mock.install();
+  try {
+    const seen = [];
+    const channel = createChannel("tick");
+    channel.onmessage = (p) => seen.push(p);
+    await mock.emit("tick", "a");
+    channel.close();
+    await mock.emit("tick", "b");
+    await emit("tick", "c");
+    assert.deepEqual(seen, ["a"]);
+  } finally {
+    uninstall();
+  }
+});
+
+test("Channel validates invalid event", () => {
+  cleanGlobal();
+  const mock = createMockBridge();
+  const uninstall = mock.install();
+  try {
+    for (const bad of ["", undefined, null, 42]) {
+      assert.throws(() => new Channel(bad), (e) => e instanceof VulpiError && e.code === "invalid_argument");
+      assert.throws(() => createChannel(bad), (e) => e instanceof VulpiError && e.code === "invalid_argument");
+    }
+    assert.equal(mock.listenerCount(""), 0);
   } finally {
     uninstall();
   }
