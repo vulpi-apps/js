@@ -4,6 +4,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,10 +47,11 @@ function commandExists(cmd) {
 
 function runChecked(cmd, args, opts = {}) {
 	return new Promise((resolve, reject) => {
+		const isWinBatch =
+			process.platform === "win32" &&
+			(/\.(cmd|bat)$/i.test(cmd) || ["npm", "pnpm", "yarn"].includes(cmd.toLowerCase()));
 		const child = spawn(cmd, args, {
-			shell:
-				process.platform === "win32" &&
-				(cmd.endsWith(".cmd") || cmd === "npm" || cmd === "pnpm" || cmd === "yarn"),
+			shell: isWinBatch,
 			stdio: ["ignore", "pipe", "pipe"],
 			...opts,
 		});
@@ -322,12 +324,15 @@ async function verifyManagerCleanEnv(manager, registryUrl, packed, tmpRoot) {
 		throw new Error(`Unsupported package manager: ${manager}`);
 	}
 
-	// Verify platform-appropriate optional dependency was selected (when host arch matches one of our 8 targets)
+	// Verify platform-appropriate optional dependency was selected (resolving through npm/pnpm/yarn/bun store layout)
 	const hostSlug = hostCliTargetSlug();
-	const expectedOptDir = path.join(appDir, "node_modules", "@vulpi-apps", `cli-${hostSlug}`);
 	if (["linux-x64", "linux-arm64", "linux-x64-musl", "linux-arm64-musl", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64"].includes(hostSlug)) {
+		const appRequire = createRequire(path.join(appDir, "package.json"));
+		const cliPkgJsonPath = appRequire.resolve("@vulpi-apps/cli/package.json");
+		const cliRequire = createRequire(cliPkgJsonPath);
+		const optPkgJsonPath = cliRequire.resolve(`@vulpi-apps/cli-${hostSlug}/package.json`);
 		assert.ok(
-			fs.existsSync(path.join(expectedOptDir, "package.json")),
+			fs.existsSync(optPkgJsonPath),
 			`[${manager}] Expected optionalDependency @vulpi-apps/cli-${hostSlug} to be installed`,
 		);
 	}
@@ -408,15 +413,22 @@ try {
 	await runChecked(process.execPath, [smokeScript], { cwd: appDir });
 
 	// Verify CLI bin execution from clean-env node_modules/.bin
-	const binName = process.platform === "win32" ? "vulpi.cmd" : "vulpi";
-	const binPath = path.join(appDir, "node_modules", ".bin", binName);
-	assert.ok(fs.existsSync(binPath), `[${manager}] Expected CLI shim at ${binPath}`);
+	const binDir = path.join(appDir, "node_modules", ".bin");
+	const binCandidates =
+		process.platform === "win32"
+			? ["vulpi.cmd", "vulpi.exe", "vulpi", "vulpi.bunx"]
+			: ["vulpi"];
+	const binPath = binCandidates
+		.map((name) => path.join(binDir, name))
+		.find((candidate) => fs.existsSync(candidate));
+	assert.ok(binPath, `[${manager}] Expected CLI shim in ${binDir} (checked ${binCandidates.join(", ")})`);
+	const useWinBatchShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(binPath);
 
 	// 1. Unstaged binary failure diagnostic
 	const unstaged = spawnSync(binPath, ["--version"], {
 		cwd: appDir,
 		encoding: "utf8",
-		shell: process.platform === "win32",
+		shell: useWinBatchShell,
 		env: { ...process.env, VULPI_CLI_BINARY: "", VULPI_CACHE_DIR: "" },
 	});
 	assert.notEqual(unstaged.status, 0, `[${manager}] Unstaged wrapper must fail`);
@@ -440,7 +452,7 @@ try {
 	const exit42 = spawnSync(binPath, ["--exit-code", "42"], {
 		cwd: appDir,
 		encoding: "utf8",
-		shell: process.platform === "win32",
+		shell: useWinBatchShell,
 		env: { ...process.env, VULPI_CLI_BINARY: stubBin },
 	});
 	assert.equal(exit42.status, 42, `[${manager}] Exit code 42 must propagate`);
@@ -449,7 +461,7 @@ try {
 		cwd: appDir,
 		input: "hello-vulpi",
 		encoding: "utf8",
-		shell: process.platform === "win32",
+		shell: useWinBatchShell,
 		env: { ...process.env, VULPI_CLI_BINARY: stubBin },
 	});
 	assert.equal(echoIo.status, 0);

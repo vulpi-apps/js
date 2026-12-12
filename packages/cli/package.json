@@ -9,7 +9,8 @@
     ".": {
       "types": "./src/launcher.d.ts",
       "import": "./src/launcher.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "bin": {
     "vulpi": "./bin/vulpi.js"

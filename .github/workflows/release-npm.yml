@@ -40,8 +40,6 @@ jobs:
         with:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
-          cache: npm
-          cache-dependency-path: package-lock.json
 
       - name: Install dependencies cleanly (--ignore-scripts)
         run: npm install --ignore-scripts --no-audit --no-fund --prefer-offline
@@ -72,7 +70,7 @@ jobs:
           node scripts/generate-sbom.mjs --verify release-tarballs/sbom.cdx.json
 
       - name: Attest build provenance for tarballs and SBOM
-        uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: release-tarballs/*
 
@@ -88,13 +86,13 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          publish_flags="--access public"
+          publish_flags=(--access public)
           if [ "$DRY_RUN" = "true" ] || [ "$IS_TAG" != "true" ]; then
-            publish_flags="$publish_flags --dry-run"
+            publish_flags+=(--dry-run)
           else
-            publish_flags="$publish_flags --provenance"
+            publish_flags+=(--provenance)
           fi
           for tgz in release-tarballs/*.tgz; do
-            echo "Publishing $tgz ($publish_flags)"
-            npm publish "$tgz" $publish_flags
+            echo "Publishing $tgz (${publish_flags[*]})"
+            npm publish "$tgz" "${publish_flags[@]}"
           done

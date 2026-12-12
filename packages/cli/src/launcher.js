@@ -292,10 +292,13 @@ export async function runCli(argv = [], options = {}) {
 	}
 
 	const spawnFn = options.spawnFn ?? spawn;
+	const needsWindowsBatchShell =
+		platform === "win32" && /\.(cmd|bat)$/i.test(resolved.binaryPath);
 	const child = spawnFn(resolved.binaryPath, argv, {
 		stdio: options.stdio ?? "inherit",
 		env,
 		windowsHide: false,
+		...(needsWindowsBatchShell ? { shell: true } : {}),
 	});
 
 	return await new Promise((resolve) => {

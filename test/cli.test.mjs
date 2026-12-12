@@ -275,6 +275,7 @@ test("runCli forwards exit codes, signals on Unix (128+sig), and graceful termin
 			const proc = new EventEmitter();
 			const child = new EventEmitter();
 			let killCalls = 0;
+			let capturedSpawnOpts = null;
 			child.kill = () => {
 				killCalls += 1;
 				queueMicrotask(() => child.emit("exit", 0, null));
@@ -285,12 +286,38 @@ test("runCli forwards exit codes, signals on Unix (128+sig), and graceful termin
 				platform: "win32",
 				env: { VULPI_CLI_BINARY: fakeBin },
 				proc,
-				spawnFn: () => child,
+				spawnFn: (_bin, _args, opts) => {
+					capturedSpawnOpts = opts;
+					return child;
+				},
 			});
 			proc.emit("SIGINT");
 			const code = await runPromise;
 			assert.equal(killCalls, 1);
 			assert.equal(code, 0);
+			assert.equal(capturedSpawnOpts?.shell, undefined);
+		}
+
+		// Simulate win32 .cmd wrapper spawning with shell: true (avoids Node CVE-2024-27980 EINVAL)
+		{
+			const cmdBin = path.join(tmpDir, "vulpi.cmd");
+			fs.writeFileSync(cmdBin, "@echo off\r\n");
+			const proc = new EventEmitter();
+			const child = new EventEmitter();
+			child.kill = () => true;
+			let capturedSpawnOpts = null;
+			const runPromise = runCli(["--version"], {
+				platform: "win32",
+				env: { VULPI_CLI_BINARY: cmdBin },
+				proc,
+				spawnFn: (_bin, _args, opts) => {
+					capturedSpawnOpts = opts;
+					queueMicrotask(() => child.emit("exit", 0, null));
+					return child;
+				},
+			});
+			assert.equal(await runPromise, 0);
+			assert.equal(capturedSpawnOpts?.shell, true);
 		}
 
 		// Simulate null exit code on win32 -> falls back to 1
