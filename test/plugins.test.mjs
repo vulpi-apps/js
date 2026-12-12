@@ -1,0 +1,176 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  VulpiError,
+  createMockBridge,
+  fs,
+  fsList,
+  fsRead,
+  fsWrite,
+  log,
+  logWrite,
+  os,
+  osInfo,
+} from "../dist/index.js";
+import { fs as fsSubpath } from "../dist/fs.js";
+import { log as logSubpath } from "../dist/log.js";
+import { os as osSubpath } from "../dist/os.js";
+
+function cleanGlobal() {
+  delete globalThis.__vulpi__;
+  delete globalThis.window;
+}
+
+// Mirrors the native adapters (vulpi.plugins.adapters): string payloads,
+// "ok" for fs.write, "\n"-joined entries for fs.list, a rendered line for
+// log.write, and a flat JSON string for os.info.
+function nativeLikeHandlers() {
+  return {
+    "fs.read": (path) => `contents of ${path}`,
+    "fs.write": () => "ok",
+    "fs.list": (path) => (path === "" ? "a.txt\nb.txt" : "inner.txt"),
+    "log.write": (payload) => `rendered:${payload}`,
+    "os.info": () =>
+      '{"os_name":"linux","arch":"amd64","hostname":"testhost","home_dir":"/home/tester","temp_dir":"/tmp"}',
+  };
+}
+
+function withMock(handlers, fn) {
+  return async () => {
+    cleanGlobal();
+    const mock = createMockBridge(handlers);
+    const uninstall = mock.install();
+    try {
+      await fn(mock);
+    } finally {
+      uninstall();
+    }
+    cleanGlobal();
+  };
+}
+
+test("subpath exports expose the same clients as the root export", () => {
+  assert.equal(fsSubpath, fs);
+  assert.equal(logSubpath, log);
+  assert.equal(osSubpath, os);
+});
+
+test("fs.read invokes fs.read with the bare path payload", withMock(nativeLikeHandlers(), async (mock) => {
+  assert.equal(await fs.read("data/file.txt"), "contents of data/file.txt");
+  assert.equal(await fsRead("other.txt"), "contents of other.txt");
+  assert.deepEqual(mock.calls, [
+    { type: "invoke", command: "fs.read", args: "data/file.txt" },
+    { type: "invoke", command: "fs.read", args: "other.txt" },
+  ]);
+}));
+
+test("fs.write invokes fs.write with '<path>\\n<content>' payload", withMock(nativeLikeHandlers(), async (mock) => {
+  assert.equal(await fs.write("data/file.txt", "hello\nworld"), "ok");
+  assert.equal(await fsWrite("empty.txt", ""), "ok");
+  assert.deepEqual(mock.calls, [
+    { type: "invoke", command: "fs.write", args: "data/file.txt\nhello\nworld" },
+    { type: "invoke", command: "fs.write", args: "empty.txt\n" },
+  ]);
+}));
+
+test("fs.list invokes fs.list, defaults to root, and parses joined entries", withMock(nativeLikeHandlers(), async (mock) => {
+  assert.deepEqual(await fs.list(), ["a.txt", "b.txt"]);
+  assert.deepEqual(await fsList("data"), ["inner.txt"]);
+  assert.deepEqual(mock.calls, [
+    { type: "invoke", command: "fs.list", args: "" },
+    { type: "invoke", command: "fs.list", args: "data" },
+  ]);
+}));
+
+test("fs.list parses an empty native result into an empty array", withMock(
+  { "fs.list": () => "" },
+  async () => {
+    assert.deepEqual(await fs.list("empty-dir"), []);
+  },
+));
+
+test("log.write invokes log.write with '<level>:<message>' payload", withMock(nativeLikeHandlers(), async (mock) => {
+  assert.equal(await log.write("hello"), "rendered:info:hello");
+  assert.equal(await log.write("boom", "error"), "rendered:error:boom");
+  assert.equal(await logWrite("careful", "warn"), "rendered:warn:careful");
+  assert.equal(await log.debug("trace"), "rendered:debug:trace");
+  assert.deepEqual(mock.calls, [
+    { type: "invoke", command: "log.write", args: "info:hello" },
+    { type: "invoke", command: "log.write", args: "error:boom" },
+    { type: "invoke", command: "log.write", args: "warn:careful" },
+    { type: "invoke", command: "log.write", args: "debug:trace" },
+  ]);
+}));
+
+test("os.info invokes os.info with no payload and parses the JSON string", withMock(nativeLikeHandlers(), async (mock) => {
+  const expected = {
+    os_name: "linux",
+    arch: "amd64",
+    hostname: "testhost",
+    home_dir: "/home/tester",
+    temp_dir: "/tmp",
+  };
+  assert.deepEqual(await os.info(), expected);
+  assert.deepEqual(await osInfo(), expected);
+  assert.deepEqual(mock.calls, [
+    { type: "invoke", command: "os.info", args: undefined },
+    { type: "invoke", command: "os.info", args: undefined },
+  ]);
+}));
+
+test("plugin clients propagate bridge and handler errors unchanged", withMock(
+  {
+    "fs.read": () => {
+      throw new VulpiError("capability_denied", 'capability denied for command "fs.read"');
+    },
+    "log.write": () => {
+      throw new Error("log entry below minimum level");
+    },
+  },
+  async () => {
+    await assert.rejects(
+      fs.read("data/file.txt"),
+      (e) => e instanceof VulpiError && e.code === "capability_denied",
+    );
+    await assert.rejects(log.write("quiet", "debug"), /^Error: log entry below minimum level$/);
+  },
+));
+
+test("plugin clients fail closed on unknown commands like vulpi.ipc", withMock({}, async () => {
+  await assert.rejects(fs.read("x.txt"), (e) => e instanceof VulpiError && e.code === "unknown_command");
+  await assert.rejects(os.info(), (e) => e.code === "unknown_command");
+}));
+
+test("plugin clients reject bridge_unavailable without a bridge", async () => {
+  cleanGlobal();
+  await assert.rejects(fs.read("x.txt"), (e) => e instanceof VulpiError && e.code === "bridge_unavailable");
+  await assert.rejects(fs.write("x.txt", "v"), (e) => e.code === "bridge_unavailable");
+  await assert.rejects(fs.list(), (e) => e.code === "bridge_unavailable");
+  await assert.rejects(log.write("hi"), (e) => e.code === "bridge_unavailable");
+  await assert.rejects(os.info(), (e) => e.code === "bridge_unavailable");
+});
+
+test("plugin clients validate arguments before invoking", withMock(nativeLikeHandlers(), async (mock) => {
+  await assert.rejects(fs.read(""), (e) => e instanceof VulpiError && e.code === "invalid_argument");
+  await assert.rejects(fs.write("", "v"), (e) => e.code === "invalid_argument");
+  await assert.rejects(fs.write("bad\npath.txt", "v"), (e) => e.code === "invalid_argument");
+  await assert.rejects(fs.list("bad\npath"), (e) => e.code === "invalid_argument");
+  await assert.rejects(log.write("hi", "verbose"), (e) => e.code === "invalid_argument");
+  assert.deepEqual(mock.calls, []);
+}));
+
+test("os.info rejects invalid JSON and non-object results", async () => {
+  await withMock({ "os.info": () => "not-json" }, async () => {
+    await assert.rejects(os.info(), (e) => e instanceof VulpiError && e.code === "invalid_response");
+  })();
+  await withMock({ "os.info": () => '"just-a-string"' }, async () => {
+    await assert.rejects(os.info(), (e) => e.code === "invalid_response");
+  })();
+});
+
+test("os.info accepts a bridge that already returns an object", withMock(
+  { "os.info": () => ({ os_name: "macos", arch: "arm64", hostname: "h", home_dir: "/Users/t", temp_dir: "/tmp" }) },
+  async () => {
+    assert.equal((await os.info()).os_name, "macos");
+  },
+));

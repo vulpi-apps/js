@@ -65,6 +65,31 @@ uninstall();
 
 Unknown commands on the mock fail closed with code `unknown_command`, mirroring `vulpi.ipc` dispatch in core.
 
+## Plugin clients
+
+Typed clients for the native plugin adapters (`vulpi.plugins.adapters` in core). They go through the same `invoke` bridge, send the native string payloads (not JSON), and propagate bridge/native errors unchanged. They do not add a native bridge — without one they reject with `bridge_unavailable`, as above.
+
+```ts
+import { fs, log, os } from "@vulpi-apps/sdk";
+// or, tree-shakeable: import { fs } from "@vulpi-apps/sdk/fs";
+
+const text = await fs.read("data/file.txt");       // "fs.read", payload: the path
+await fs.write("data/file.txt", "hello\nworld");   // "fs.write", payload: "data/file.txt\nhello\nworld"
+const names = await fs.list("data");               // "fs.list", payload: "data" ("" = root) -> string[]
+await log.write("low disk", "warn");               // "log.write", payload: "warn:low disk" (level defaults to "info")
+const info = await os.info();                      // "os.info", no payload -> parsed OsInfo
+```
+
+| Client | Command | Payload | Resolves with |
+|---|---|---|---|
+| `fs.read(path)` / `fsRead` | `fs.read` | relative path | file contents |
+| `fs.write(path, content)` / `fsWrite` | `fs.write` | `"<path>\n<content>"` | native `"ok"` |
+| `fs.list(path?)` / `fsList` | `fs.list` | relative path, or `""` for the root | entry names as `string[]` |
+| `log.write(message, level?)` / `logWrite` | `log.write` | `"<level>:<message>"`, level `debug`/`info`/`warn`/`error` (default `info`) | rendered log line |
+| `os.info()` / `osInfo` | `os.info` | none | `OsInfo` parsed from the native JSON string |
+
+Paths must fit on the first payload line (no newlines) and log levels are validated; violations reject with `invalid_argument` before any bridge call. `log.debug/info/warn/error(message)` are level shortcuts.
+
 ## API
 
 | Export | Behaviour |
@@ -74,6 +99,7 @@ Unknown commands on the mock fail closed with code `unknown_command`, mirroring 
 | `emit(event, payload?)` | `Promise<void>` via `bridge.emit` |
 | `getBridge()` / `isBridgeAvailable()` | Resolve `window.__vulpi__` (or `globalThis.__vulpi__`) |
 | `createMockBridge(handlers?)` | In-memory `VulpiBridge` + `install()`, `calls`, `listenerCount()`, `clearCalls()` |
+| `fs` / `log` / `os` (also `@vulpi-apps/sdk/fs`, `/log`, `/os`) | Typed plugin clients — see Plugin clients above |
 | `VulpiError` | `Error` with a stable `code` string |
 
 Bridge contract expected from the native host: `invoke(command, args) => Promise<unknown>`, optional `listen(event, handler) => unsubscribe | Promise<unsubscribe>` (or `on`), optional `emit(event, payload)`.
@@ -81,9 +107,11 @@ Bridge contract expected from the native host: `invoke(command, args) => Promise
 ## Layout
 
 ```text
-src/index.ts      # the whole SDK (single module, no runtime deps)
-test/sdk.test.mjs # node:test suite against built dist/
-dist/             # tsc output (git-ignored)
+src/index.ts        # core bridge + plugin clients (no runtime deps)
+src/fs.ts, log.ts, os.ts # tree-shakeable subpath re-exports (@vulpi-apps/sdk/fs, /log, /os)
+test/sdk.test.mjs   # core bridge node:test suite against built dist/
+test/plugins.test.mjs # plugin-client node:test suite against built dist/
+dist/               # tsc output (git-ignored)
 ```
 
 ## License

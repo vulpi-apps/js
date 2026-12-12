@@ -139,6 +139,152 @@ export async function emit(event: string, payload?: unknown): Promise<void> {
   await bridge.emit(event, payload);
 }
 
+/**
+ * Typed plugin clients for the native adapters in Vulpi core
+ * (`vulpi.plugins.adapters`). They invoke the exact capability command
+ * names through the existing `invoke` bridge and use the native string
+ * payload formats — no JSON argument wrapping:
+ *
+ * | Command | Payload | Native result |
+ * |---|---|---|
+ * | `fs.read` | relative path | file contents |
+ * | `fs.write` | `"<path>\\n<content>"` | `"ok"` |
+ * | `fs.list` | relative path, or `""` for the root | entries joined by `"\\n"` |
+ * | `log.write` | `"<level>:<message>"` (native default is `info`) | rendered log line |
+ * | `os.info` | ignored (no payload sent) | flat JSON object as a string |
+ *
+ * Like core, the bridge is not yet injected by the native host, so these
+ * reject with `bridge_unavailable` outside a Vulpi webview (or without
+ * an installed mock bridge) and propagate native/bridge errors unchanged.
+ */
+
+export type LogLevel = "debug" | "info" | "warn" | "error";
+
+const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
+
+/** Host information returned by `os.info`, mirroring `osinfo.Info` in core. */
+export interface OsInfo {
+  os_name: string;
+  arch: string;
+  hostname: string;
+  home_dir: string;
+  temp_dir: string;
+}
+
+function requirePath(path: unknown, caller: string, allowEmpty = false): string {
+  if (typeof path !== "string" || (!allowEmpty && path.length === 0)) {
+    throw new VulpiError(
+      "invalid_argument",
+      `${caller}: path must be a ${allowEmpty ? "" : "non-empty "}string`,
+    );
+  }
+  if (path.includes("\n") || path.includes("\r")) {
+    throw new VulpiError(
+      "invalid_argument",
+      `${caller}: path must fit on the first payload line and contain no newline`,
+    );
+  }
+  return path;
+}
+
+/** `fs.read`: payload is the relative path; resolves with the file contents. */
+export async function fsRead(path: string): Promise<string> {
+  requirePath(path, "fs.read");
+  return invoke<string>("fs.read", path);
+}
+
+/**
+ * `fs.write`: payload is `"<path>\\n<content>"` (content may contain
+ * newlines and may be empty); resolves with the native `"ok"` result.
+ */
+export async function fsWrite(path: string, content: string): Promise<string> {
+  requirePath(path, "fs.write");
+  if (typeof content !== "string") {
+    throw new VulpiError("invalid_argument", "fs.write: content must be a string");
+  }
+  return invoke<string>("fs.write", `${path}\n${content}`);
+}
+
+/**
+ * `fs.list`: payload is the relative path, or `""` for the root; the
+ * native `"\\n"`-joined entries are parsed into an array (`""` -> `[]`).
+ */
+export async function fsList(path = ""): Promise<string[]> {
+  requirePath(path, "fs.list", true);
+  const raw = await invoke<unknown>("fs.list", path);
+  if (Array.isArray(raw)) return raw.map(String);
+  if (typeof raw !== "string") {
+    throw new VulpiError("invalid_response", "fs.list: bridge returned a non-string result", {
+      cause: raw,
+    });
+  }
+  return raw === "" ? [] : raw.split("\n");
+}
+
+/**
+ * `log.write`: payload is `"<level>:<message>"`, e.g. `"warn:low disk"`.
+ * Resolves with the rendered log line returned by the native adapter.
+ */
+export async function logWrite(message: string, level: LogLevel = "info"): Promise<string> {
+  if (typeof message !== "string") {
+    throw new VulpiError("invalid_argument", "log.write: message must be a string");
+  }
+  if (!LOG_LEVELS.includes(level)) {
+    throw new VulpiError(
+      "invalid_argument",
+      `log.write: level must be one of ${LOG_LEVELS.join(", ")}`,
+    );
+  }
+  return invoke<string>("log.write", `${level}:${message}`);
+}
+
+/**
+ * `os.info`: sends no payload and parses the native flat-JSON string
+ * result into an {@link OsInfo}. A bridge that already returns an object
+ * is accepted as-is; invalid JSON throws `VulpiError(invalid_response)`.
+ */
+export async function osInfo(): Promise<OsInfo> {
+  const raw = await invoke<unknown>("os.info");
+  let parsed: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      parsed = JSON.parse(raw);
+    } catch (cause) {
+      throw new VulpiError("invalid_response", "os.info: bridge returned invalid JSON", { cause });
+    }
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new VulpiError("invalid_response", "os.info: bridge returned a non-object result", {
+      cause: raw,
+    });
+  }
+  return parsed as OsInfo;
+}
+
+/** Typed client for the native filesystem plugin (`fs.read`/`fs.write`/`fs.list`). */
+export const fs = {
+  read: fsRead,
+  write: fsWrite,
+  list: fsList,
+} as const;
+export type FsClient = typeof fs;
+
+/** Typed client for the native log plugin (`log.write` with a level). */
+export const log = {
+  write: logWrite,
+  debug: (message: string) => logWrite(message, "debug"),
+  info: (message: string) => logWrite(message, "info"),
+  warn: (message: string) => logWrite(message, "warn"),
+  error: (message: string) => logWrite(message, "error"),
+} as const;
+export type LogClient = typeof log;
+
+/** Typed client for the native OS-info plugin (`os.info`). */
+export const os = {
+  info: osInfo,
+} as const;
+export type OsClient = typeof os;
+
 export type MockHandler = (args: unknown) => unknown | Promise<unknown>;
 export type MockHandlers = Record<string, MockHandler | unknown>;
 

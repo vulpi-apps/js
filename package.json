@@ -5,10 +5,23 @@
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "sideEffects": false,
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./fs": {
+      "types": "./dist/fs.d.ts",
+      "import": "./dist/fs.js"
+    },
+    "./log": {
+      "types": "./dist/log.d.ts",
+      "import": "./dist/log.js"
+    },
+    "./os": {
+      "types": "./dist/os.d.ts",
+      "import": "./dist/os.js"
     }
   },
   "files": [
@@ -18,7 +31,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/sdk.test.mjs",
+    "test": "npm run build && node --test test/sdk.test.mjs test/plugins.test.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "license": "MIT",
