@@ -1,0 +1,37 @@
+{
+  "name": "@vulpi-apps/cli-darwin-x64",
+  "version": "0.14.0",
+  "description": "Native Vulpi CLI binary wrapper for darwin-x64",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "bin",
+    "index.js",
+    "index.d.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vulpi-apps/js.git",
+    "directory": "packages/cli-darwin-x64"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

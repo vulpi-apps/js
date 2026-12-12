@@ -1,18 +1,22 @@
 {
-  "compilerOptions": {
-    "target": "ES2022",
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
-    "lib": ["ES2022", "DOM"],
-    "declaration": true,
-    "declarationMap": true,
-    "sourceMap": true,
-    "outDir": "dist",
-    "rootDir": "src",
-    "strict": true,
-    "exactOptionalPropertyTypes": false,
-    "forceConsistentCasingInFileNames": true,
-    "skipLibCheck": true
-  },
-  "include": ["src"]
+  "files": [],
+  "references": [
+    { "path": "./packages/api" },
+    { "path": "./packages/plugin-sdk" },
+    { "path": "./packages/plugin-fs" },
+    { "path": "./packages/plugin-storage" },
+    { "path": "./packages/plugin-http" },
+    { "path": "./packages/plugin-log" },
+    { "path": "./packages/plugin-os" },
+    { "path": "./packages/plugin-i18n" },
+    { "path": "./packages/plugin-localhost" },
+    { "path": "./packages/plugin-oauth" },
+    { "path": "./packages/plugin-power" },
+    { "path": "./packages/plugin-connectivity" },
+    { "path": "./packages/plugin-printing" },
+    { "path": "./packages/test" },
+    { "path": "./packages/sdk" },
+    { "path": "./packages/vite-plugin" },
+    { "path": "./packages/automation" }
+  ]
 }

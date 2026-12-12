@@ -1,56 +1,43 @@
 {
-  "name": "@vulpi-apps/sdk",
-  "version": "0.0.0",
-  "description": "TypeScript SDK for Vulpi applications (pre-release, unpublished)",
+  "name": "@vulpi-apps/js-monorepo",
+  "version": "0.14.0",
+  "private": true,
+  "description": "npm workspaces monorepo for @vulpi-apps/* packages (CLI wrapper, runtime API, Vite plugin, test utilities, plugin SDK, automation, and non-reserved official plugins)",
   "type": "module",
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
-  "sideEffects": false,
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    },
-    "./fs": {
-      "types": "./dist/fs.d.ts",
-      "import": "./dist/fs.js"
-    },
-    "./log": {
-      "types": "./dist/log.d.ts",
-      "import": "./dist/log.js"
-    },
-    "./os": {
-      "types": "./dist/os.d.ts",
-      "import": "./dist/os.js"
-    },
-    "./storage": {
-      "types": "./dist/storage.d.ts",
-      "import": "./dist/storage.js"
-    },
-    "./i18n": {
-      "types": "./dist/i18n.d.ts",
-      "import": "./dist/i18n.js"
-    },
-    "./http": {
-      "types": "./dist/http.d.ts",
-      "import": "./dist/http.js"
-    }
-  },
-  "files": [
-    "dist",
-    "README.md",
-    "LICENSE"
+  "workspaces": [
+    "packages/api",
+    "packages/automation",
+    "packages/cli",
+    "packages/plugin-connectivity",
+    "packages/plugin-fs",
+    "packages/plugin-http",
+    "packages/plugin-i18n",
+    "packages/plugin-localhost",
+    "packages/plugin-log",
+    "packages/plugin-oauth",
+    "packages/plugin-os",
+    "packages/plugin-power",
+    "packages/plugin-printing",
+    "packages/plugin-sdk",
+    "packages/plugin-storage",
+    "packages/sdk",
+    "packages/test",
+    "packages/vite-plugin"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/sdk.test.mjs test/plugins.test.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "build": "tsc -b tsconfig.json",
+    "typecheck": "npm run build && npm run typecheck --workspaces --if-present",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "verify:tarballs": "npm run build && node scripts/verify-tarballs.mjs",
+    "sbom": "node scripts/generate-sbom.mjs --output sbom.cdx.json && node scripts/generate-sbom.mjs --verify sbom.cdx.json",
+    "clean": "node scripts/clean.mjs"
   },
   "license": "MIT",
   "engines": {
     "node": ">=22"
   },
   "devDependencies": {
+    "@types/node": "22.20.8",
     "typescript": "^5.9.3"
   }
 }

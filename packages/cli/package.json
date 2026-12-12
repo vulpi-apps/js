@@ -1,0 +1,42 @@
+{
+  "name": "@vulpi-apps/cli",
+  "version": "0.14.0",
+  "description": "Zero-postinstall npm launcher for the canonical native Vulpi CLI binary",
+  "type": "module",
+  "main": "./src/launcher.js",
+  "types": "./src/launcher.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/launcher.d.ts",
+      "import": "./src/launcher.js"
+    }
+  },
+  "bin": {
+    "vulpi": "./bin/vulpi.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "optionalDependencies": {
+    "@vulpi-apps/cli-linux-x64": "0.14.0",
+    "@vulpi-apps/cli-linux-arm64": "0.14.0",
+    "@vulpi-apps/cli-linux-x64-musl": "0.14.0",
+    "@vulpi-apps/cli-linux-arm64-musl": "0.14.0",
+    "@vulpi-apps/cli-darwin-x64": "0.14.0",
+    "@vulpi-apps/cli-darwin-arm64": "0.14.0",
+    "@vulpi-apps/cli-win32-x64": "0.14.0",
+    "@vulpi-apps/cli-win32-arm64": "0.14.0"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vulpi-apps/js.git",
+    "directory": "packages/cli"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

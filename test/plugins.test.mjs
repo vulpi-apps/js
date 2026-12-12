@@ -19,13 +19,13 @@ import {
   storageDelete,
   storageGet,
   storageSet,
-} from "../dist/index.js";
-import { fs as fsSubpath } from "../dist/fs.js";
-import { log as logSubpath } from "../dist/log.js";
-import { os as osSubpath } from "../dist/os.js";
-import { storage as storageSubpath } from "../dist/storage.js";
-import { i18n as i18nSubpath } from "../dist/i18n.js";
-import { http as httpSubpath } from "../dist/http.js";
+} from "@vulpi-apps/sdk";
+import { fs as fsSubpath } from "@vulpi-apps/sdk/fs";
+import { log as logSubpath } from "@vulpi-apps/sdk/log";
+import { os as osSubpath } from "@vulpi-apps/sdk/os";
+import { storage as storageSubpath } from "@vulpi-apps/sdk/storage";
+import { i18n as i18nSubpath } from "@vulpi-apps/sdk/i18n";
+import { http as httpSubpath } from "@vulpi-apps/sdk/http";
 
 function cleanGlobal() {
   delete globalThis.__vulpi__;

@@ -10,7 +10,7 @@ import {
   invoke,
   isBridgeAvailable,
   listen,
-} from "../dist/index.js";
+} from "@vulpi-apps/sdk";
 
 function cleanGlobal() {
   delete globalThis.__vulpi__;
