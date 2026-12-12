@@ -104,7 +104,11 @@ export function listen<TPayload = unknown>(
   }
   let cleanup: Unsubscribe | undefined;
   let cancelled = false;
-  const result = subscribe.call(bridge, event, handler as VulpiHandler);
+  const guarded = (payload: unknown) => {
+    if (cancelled) return;
+    (handler as VulpiHandler)(payload);
+  };
+  const result = subscribe.call(bridge, event, guarded);
   if (result instanceof Promise) {
     result.then(
       (fn) => {
