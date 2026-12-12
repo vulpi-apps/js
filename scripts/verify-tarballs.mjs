@@ -594,13 +594,13 @@ try {
 	console.log(`[verify-tarballs] ${manager} (--ignore-scripts) clean-env checks PASSED`);
 }
 
-async function verifyMissingOptionalDep(registryUrl, tmpRoot) {
+async function verifyMissingOptionalDep(registryUrl, tmpRoot, cliSpec = "@vulpi-apps/cli") {
 	const dir = path.join(tmpRoot, "no-optional");
 	fs.mkdirSync(dir, { recursive: true });
 	fs.writeFileSync(path.join(dir, "package.json"), '{"name":"no-opt","version":"1.0.0","private":true}\n');
 	await runChecked(
 		"npm",
-		["install", "--ignore-scripts", "--no-optional", "--no-audit", "--no-fund", "--registry", registryUrl, "@vulpi-apps/cli@0.14.0"],
+		["install", "--ignore-scripts", "--no-optional", "--no-audit", "--no-fund", "--registry", registryUrl, cliSpec],
 		{ cwd: dir },
 	);
 	const binPath = path.join(dir, "node_modules", ".bin", process.platform === "win32" ? "vulpi.cmd" : "vulpi");
@@ -652,7 +652,8 @@ async function main() {
 		}
 		assert.ok(tested.length > 0, "At least one package manager must be tested");
 
-		await verifyMissingOptionalDep(registry.registryUrl, tmpRoot);
+		const cliPkg = packed.find((p) => p.pkgJson.name === "@vulpi-apps/cli");
+		await verifyMissingOptionalDep(registry.registryUrl, tmpRoot, `@vulpi-apps/cli@${cliPkg.pkgJson.version}`);
 		console.log(`[verify-tarballs] ALL CHECKS PASSED (managers: ${tested.join(", ")})`);
 	} finally {
 		if (registry) await registry.close();

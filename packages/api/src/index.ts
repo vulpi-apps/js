@@ -31,6 +31,10 @@ export interface InvokeOptions {
 	signal?: AbortSignal;
 	/** Optional explicit correlation id for cancellation tracking. */
 	requestId?: string;
+	/** Optional structured metadata forwarded with binary IPC requests (`invokeBinary`). */
+	args?: Record<string, unknown>;
+	/** Optional transport headers for fetch/HTTP-backed bridges. */
+	headers?: Record<string, string>;
 }
 
 export interface NativeChannelHandlers<TPayload = unknown> {
@@ -143,7 +147,9 @@ export async function invoke<T = unknown>(
 	const signal = options?.signal;
 
 	if (timeoutMs === undefined && signal === undefined) {
-		return (await bridge.invoke(command, args)) as T;
+		return (await (options
+			? bridge.invoke(command, args, options)
+			: bridge.invoke(command, args))) as T;
 	}
 
 	const requestId = options?.requestId ?? makeId("vulpi");
@@ -279,9 +285,11 @@ export function encodeBinaryEnvelope(
 	data: Uint8Array | ArrayBuffer,
 	mimeType = "application/octet-stream",
 	id = makeId("bin"),
-): BinaryEnvelope {
+	extraArgs?: Record<string, unknown>,
+): BinaryEnvelope & Record<string, unknown> {
 	const bytes = toUint8Array(data);
 	return {
+		...(extraArgs ?? {}),
 		id,
 		mime_type: mimeType || "application/octet-stream",
 		total_bytes: bytes.byteLength,
@@ -374,6 +382,26 @@ export function binaryResourceUrl(id: string): string {
 	return `${IPC_BIN_PREFIX}${id}`;
 }
 
+export function appendBinaryIpcQuery(
+	url: string,
+	args?: Record<string, unknown>,
+): string {
+	if (!args) return url;
+	const sep = url.includes("?") ? "&" : "?";
+	return `${url}${sep}args=${encodeURIComponent(JSON.stringify(args))}`;
+}
+
+export function buildBinaryIpcHeaders(
+	args?: Record<string, unknown>,
+	extraHeaders?: Record<string, string>,
+): Record<string, string> | undefined {
+	if (!args && !extraHeaders) return undefined;
+	return {
+		...(extraHeaders ?? {}),
+		...(args ? { "X-Vulpi-Args": JSON.stringify(args) } : {}),
+	};
+}
+
 export async function invokeBinary<T = unknown>(
 	command: string,
 	bytes: Uint8Array | ArrayBuffer,
@@ -390,10 +418,24 @@ export async function invokeBinary<T = unknown>(
 	}
 	const arr = toUint8Array(bytes);
 	const bridge = getBridge();
-	if (typeof bridge.invokeBinary === "function" && !options?.signal && !options?.timeoutMs) {
-		return (await bridge.invokeBinary(command, arr, mimeType, options)) as T;
+	const headers = buildBinaryIpcHeaders(options?.args, options?.headers);
+	const effectiveOptions: InvokeOptions | undefined =
+		options || headers
+			? {
+					...(options ?? {}),
+					...(headers ? { headers } : {}),
+				}
+			: undefined;
+	const supportsBinaryArgs =
+		typeof bridge.invokeBinary === "function" &&
+		(!options?.args ||
+			bridge.invokeBinary.length >= 4 ||
+			Boolean((bridge as VulpiBridge & { supportsBinaryArgs?: boolean }).supportsBinaryArgs));
+
+	if (supportsBinaryArgs && !options?.signal && !options?.timeoutMs) {
+		return (await bridge.invokeBinary!(command, arr, mimeType, effectiveOptions)) as T;
 	}
-	if (typeof bridge.invokeBinary === "function") {
+	if (supportsBinaryArgs) {
 		return await new Promise<T>((resolve, reject) => {
 			let settled = false;
 			let timer: ReturnType<typeof setTimeout> | undefined;
@@ -431,7 +473,12 @@ export async function invokeBinary<T = unknown>(
 				}, options.timeoutMs);
 			}
 			Promise.resolve()
-				.then(() => bridge.invokeBinary!(command, arr, mimeType, { ...options, requestId }))
+				.then(() =>
+					bridge.invokeBinary!(command, arr, mimeType, {
+						...(effectiveOptions ?? {}),
+						requestId,
+					}),
+				)
 				.then(
 					(res) => {
 						if (settled) return;
@@ -448,8 +495,8 @@ export async function invokeBinary<T = unknown>(
 				);
 		});
 	}
-	const envelope = encodeBinaryEnvelope(arr, mimeType);
-	return invoke<T>(command, JSON.stringify(envelope), options);
+	const envelope = encodeBinaryEnvelope(arr, mimeType, undefined, options?.args);
+	return invoke<T>(command, JSON.stringify(envelope), effectiveOptions);
 }
 
 export function listen<TPayload = unknown>(
@@ -542,17 +589,54 @@ function unwrapChannelPayload<TPayload>(raw: unknown): {
 	payload: TPayload;
 	frame?: ChannelFrame<TPayload>;
 } {
-	if (
-		raw !== null &&
-		typeof raw === "object" &&
-		"channel_id" in raw &&
-		"kind" in raw &&
-		"payload" in raw
-	) {
-		const frame = raw as ChannelFrame<TPayload>;
-		return { payload: frame.payload, frame };
+	let value: unknown = raw;
+	if (typeof raw === "string") {
+		const trimmed = raw.trim();
+		if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+			try {
+				const parsed = JSON.parse(trimmed) as unknown;
+				if (
+					parsed !== null &&
+					typeof parsed === "object" &&
+					!Array.isArray(parsed) &&
+					("kind" in parsed ||
+						"channel_id" in parsed ||
+						("seq" in parsed && ("payload" in parsed || "data" in parsed || "error" in parsed)))
+				) {
+					value = parsed;
+				}
+			} catch {
+				return { payload: raw as TPayload };
+			}
+		}
 	}
-	return { payload: raw as TPayload };
+	if (
+		value !== null &&
+		typeof value === "object" &&
+		!Array.isArray(value) &&
+		("kind" in value || "channel_id" in value || "seq" in value)
+	) {
+		const obj = value as Record<string, unknown>;
+		if ("payload" in obj) {
+			return {
+				payload: obj.payload as TPayload,
+				frame: value as ChannelFrame<TPayload>,
+			};
+		}
+		if ("data" in obj) {
+			return {
+				payload: obj.data as TPayload,
+				frame: value as ChannelFrame<TPayload>,
+			};
+		}
+		if ("error" in obj) {
+			return {
+				payload: obj.error as TPayload,
+				frame: value as ChannelFrame<TPayload>,
+			};
+		}
+	}
+	return { payload: value as TPayload };
 }
 
 /**
@@ -811,90 +895,8 @@ export function createStreamChannel<TPayload = unknown>(
 	return new Channel<TPayload>(id, { ...options, stream: true });
 }
 
-export interface WindowSize {
-	width: number;
-	height: number;
-}
-
-export interface WindowHandle {
-	readonly label: string;
-	setTitle(title: string): Promise<void>;
-	show(): Promise<void>;
-	hide(): Promise<void>;
-	close(): Promise<void>;
-	minimize(): Promise<void>;
-	maximize(): Promise<void>;
-	restore(): Promise<void>;
-	focus(): Promise<void>;
-	resize(width: number, height: number): Promise<void>;
-	setFullscreen(enabled: boolean): Promise<void>;
-	setAlwaysOnTop(enabled: boolean): Promise<void>;
-	navigate(url: string): Promise<void>;
-	emit(event: string, payload?: unknown): Promise<void>;
-}
-
-export function getCurrentWindow(label = "main"): WindowHandle {
-	if (typeof label !== "string" || label.length === 0) {
-		throw new VulpiError("invalid_argument", "getCurrentWindow: label must be a non-empty string");
-	}
-	return {
-		label,
-		async setTitle(title: string) {
-			if (typeof title !== "string" || title.length === 0) {
-				throw new VulpiError("invalid_argument", "window.setTitle: title must be non-empty");
-			}
-			await invoke("window.set_title", JSON.stringify({ window: label, title }));
-		},
-		async show() {
-			await invoke("window.show", JSON.stringify({ window: label }));
-		},
-		async hide() {
-			await invoke("window.hide", JSON.stringify({ window: label }));
-		},
-		async close() {
-			await invoke("window.close", JSON.stringify({ window: label }));
-		},
-		async minimize() {
-			await invoke("window.minimize", JSON.stringify({ window: label }));
-		},
-		async maximize() {
-			await invoke("window.maximize", JSON.stringify({ window: label }));
-		},
-		async restore() {
-			await invoke("window.restore", JSON.stringify({ window: label }));
-		},
-		async focus() {
-			await invoke("window.focus", JSON.stringify({ window: label }));
-		},
-		async resize(width: number, height: number) {
-			if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) {
-				throw new VulpiError(
-					"invalid_argument",
-					"window.resize: width and height must be positive numbers",
-				);
-			}
-			await invoke("window.resize", JSON.stringify({ window: label, width, height }));
-		},
-		async setFullscreen(enabled: boolean) {
-			await invoke("window.set_fullscreen", JSON.stringify({ window: label, enabled: Boolean(enabled) }));
-		},
-		async setAlwaysOnTop(enabled: boolean) {
-			await invoke(
-				"window.set_always_on_top",
-				JSON.stringify({ window: label, enabled: Boolean(enabled) }),
-			);
-		},
-		async navigate(url: string) {
-			if (typeof url !== "string" || url.length === 0) {
-				throw new VulpiError("invalid_argument", "window.navigate: url must be non-empty");
-			}
-			await invoke("window.navigate", JSON.stringify({ window: label, url }));
-		},
-		async emit(event: string, payload?: unknown) {
-			await emit(event, payload);
-		},
-	};
-}
+export * from "./window.js";
+import { getCurrentWindow } from "./window.js";
 
 export interface AppInfo {
 	name: string;

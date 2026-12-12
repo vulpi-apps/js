@@ -155,10 +155,15 @@ export function createMockBridge(
 		async invokeBinary(
 			command: string,
 			bytes: Uint8Array,
-			mimeType = "application/octet-stream",
+			mimeType?: string,
 			invokeOpts?: InvokeOptions,
 		) {
-			const env = encodeBinaryEnvelope(bytes, mimeType);
+			const env = encodeBinaryEnvelope(
+				bytes,
+				mimeType ?? "application/octet-stream",
+				undefined,
+				invokeOpts?.args,
+			);
 			calls.push({ type: "invokeBinary", command, args: env });
 			assertPolicy(command);
 			if (!(command in handlers)) {

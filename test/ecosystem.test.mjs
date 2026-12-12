@@ -363,7 +363,13 @@ test("Track E: plugin-http streaming/download, plugin-fs multi-root/tree/binary,
 		"fs.temp_folders": () => JSON.stringify(["/tmp/vulpi-1"]),
 		"fs.export_file": () => "ok",
 		"fs.read_bytes": () => JSON.stringify({ url: "vulpi://ipc-bin/bin-99" }),
-		"fs.write_bytes": () => "ok",
+		"fs.write_bytes": (p) => {
+			const parsed = JSON.parse(String(p));
+			assert.equal(parsed.root, "Cache");
+			assert.equal(parsed.path, "out.bin");
+			assert.equal(parsed.data_b64, "AQI=");
+			return "ok";
+		},
 		"opener.open_url": () => "ok",
 		"opener.open_path": () => "ok",
 		"opener.reveal_in_dir": () => "ok",

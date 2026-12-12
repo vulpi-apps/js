@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
 	app,
+	appendBinaryIpcQuery,
 	binaryResourceUrl,
+	buildBinaryIpcHeaders,
 	cancel,
 	checkGrant,
 	chunkBinaryPayload,
@@ -69,16 +71,64 @@ test("binary IPC envelope, chunking, binaryResourceUrl, and invokeBinary", async
 	assert.throws(() => binaryResourceUrl("../escape"), (e) => e instanceof VulpiError);
 
 	const mock = createMockBridge({
-		"upload.bin": (envJson) => {
+		"upload.bin": (envJson, opts) => {
 			const got = decodeBinaryEnvelope(String(envJson));
-			return got.data.length;
+			const parsed = JSON.parse(String(envJson));
+			return JSON.stringify({
+				len: got.data.length,
+				root: parsed.root ?? null,
+				path: parsed.path ?? null,
+				header: opts?.headers?.["X-Vulpi-Args"] ?? null,
+			});
 		},
 	});
 	const uninstall = mock.install();
 	try {
-		assert.equal(await invokeBinary("upload.bin", raw, "application/octet-stream"), 5);
+		const res = JSON.parse(
+			await invokeBinary("upload.bin", raw, "application/octet-stream", {
+				args: { root: "Cache", path: "clip.bin" },
+			}),
+		);
+		assert.equal(res.len, 5);
+		assert.equal(res.root, "Cache");
+		assert.equal(res.path, "clip.bin");
+		assert.equal(res.header, JSON.stringify({ root: "Cache", path: "clip.bin" }));
+		assert.equal(
+			appendBinaryIpcQuery("vulpi://ipc-bin/req-1", { root: "Cache", path: "clip.bin" }),
+			"vulpi://ipc-bin/req-1?args=%7B%22root%22%3A%22Cache%22%2C%22path%22%3A%22clip.bin%22%7D",
+		);
+		assert.deepEqual(buildBinaryIpcHeaders({ root: "App" }), {
+			"X-Vulpi-Args": '{"root":"App"}',
+		});
 	} finally {
 		uninstall();
+	}
+
+	// Legacy 3-arg native bridge fallback preserves structured args in JSON envelope via invoke()
+	let legacyInvokeArgs = null;
+	globalThis.window = {
+		__vulpi__: {
+			invoke: async (_cmd, args) => {
+				legacyInvokeArgs = JSON.parse(String(args));
+				return "ok";
+			},
+			invokeBinary: async (_cmd, _bytes, _mime) => {
+				throw new Error("should not call 3-arg invokeBinary when args metadata is present");
+			},
+		},
+	};
+	try {
+		assert.equal(
+			await invokeBinary("fs.write_bytes", raw, "application/octet-stream", {
+				args: { root: "App", path: "nested/file.bin" },
+			}),
+			"ok",
+		);
+		assert.equal(legacyInvokeArgs.root, "App");
+		assert.equal(legacyInvokeArgs.path, "nested/file.bin");
+		assert.equal(legacyInvokeArgs.total_bytes, 5);
+	} finally {
+		delete globalThis.window;
 	}
 });
 
@@ -148,6 +198,29 @@ test("streaming Channel handles channel:<id>:{data,end,error}, credit acks, Abor
 		assert.equal(errCh.closed, true);
 		assert.ok(gotErr instanceof VulpiError && gotErr.code === "aborted");
 		assert.ok(mock.cancelledIds.includes("stream-3"));
+
+		// JSON-stringified { seq, kind, data, error } ChannelFrame + plain JSON fallback
+		const strReceived = [];
+		let strErr = null;
+		const strCh = createStreamChannel("stream-4", {
+			onData: (payload) => strReceived.push(payload),
+			onError: (e) => {
+				strErr = e;
+			},
+		});
+		await mock.emit(
+			"channel:stream-4:data",
+			JSON.stringify({ seq: 1, kind: "data", data: { chunk: 42 } }),
+		);
+		await mock.emit("channel:stream-4:data", '{"plain_user_json":true}');
+		await mock.emit(
+			"channel:stream-4:error",
+			JSON.stringify({ seq: 2, kind: "error", error: "upstream stream failed" }),
+		);
+		assert.deepEqual(strReceived, [{ chunk: 42 }, '{"plain_user_json":true}']);
+		assert.ok(strErr instanceof VulpiError && strErr.code === "channel_error");
+		assert.match(strErr.message, /upstream stream failed/);
+		assert.equal(strCh.closed, true);
 	} finally {
 		uninstall();
 	}
@@ -156,8 +229,10 @@ test("streaming Channel handles channel:<id>:{data,end,error}, credit acks, Abor
 test("Window, App, capability discovery, renderer capabilities, and createInvoker", async () => {
 	const mock = createMockBridge({
 		"window.set_title": () => "ok",
-		"window.resize": () => "ok",
-		"app.info": () => JSON.stringify({ name: "notes", version: "0.14.0", platform: "linux" }),
+		"window.set_size": () => "ok",
+		"window.show": () => "ok",
+		"window.is_focused": () => "true",
+		"app.info": () => JSON.stringify({ name: "notes", version: "0.14.1", platform: "linux" }),
 		"app.capabilities": () =>
 			JSON.stringify({
 				policy: "deny-by-default",
@@ -181,6 +256,8 @@ test("Window, App, capability discovery, renderer capabilities, and createInvoke
 		const win = getCurrentWindow("main");
 		await win.setTitle("Hello");
 		await win.resize(1024, 768);
+		await win.show();
+		assert.equal(await win.isFocused(), true);
 		await assert.rejects(win.resize(-1, 100), (e) => e instanceof VulpiError && e.code === "invalid_argument");
 
 		assert.equal((await app.info()).name, "notes");
