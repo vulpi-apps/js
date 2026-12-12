@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/automation",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "description": "Headless and display E2E test driver for Vulpi applications over bridge and W3C WebDriver",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,7 +18,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@vulpi-apps/api": "0.14.0"
+    "@vulpi-apps/api": "0.14.1"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

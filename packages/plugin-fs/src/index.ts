@@ -354,11 +354,12 @@ export async function fsWriteBytes(
 	if (options?.binary) {
 		const bridge = getBridge();
 		if (typeof bridge.invokeBinary === "function") {
+			const args: Record<string, unknown> = {
+				...(options?.root ? { root: options.root } : {}),
+				path,
+			};
 			return invokeBinary<string>("fs.write_bytes", arr, "application/octet-stream", {
-				requestId: JSON.stringify({
-					...(options?.root ? { root: options.root } : {}),
-					path,
-				}),
+				args,
 			});
 		}
 	}

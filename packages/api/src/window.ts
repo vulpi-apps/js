@@ -30,6 +30,7 @@ export interface WindowOptions {
 export interface WindowHandle {
 	readonly label: string;
 	readonly windowId: number;
+	setTitle(title: string): Promise<void>;
 	show(): Promise<void>;
 	hide(): Promise<void>;
 	setFocus(): Promise<void>;
@@ -37,6 +38,7 @@ export interface WindowHandle {
 	isFocused(): Promise<boolean>;
 	setSize(size: WindowSize, logical?: boolean): Promise<void>;
 	setSize(width: number, height: number, logical?: boolean): Promise<void>;
+	resize(width: number, height: number, logical?: boolean): Promise<void>;
 	setPosition(position: WindowPosition, logical?: boolean): Promise<void>;
 	setPosition(x: number, y: number, logical?: boolean): Promise<void>;
 	maximize(): Promise<void>;
@@ -205,6 +207,12 @@ export function getCurrentWindow(labelOrOptions: string | WindowOptions = "main"
 	return {
 		label,
 		windowId,
+		async setTitle(title: string) {
+			if (typeof title !== "string" || title.length === 0) {
+				throw new VulpiError("invalid_argument", "window.setTitle: title must be non-empty");
+			}
+			await invoke("window.set_title", JSON.stringify({ window_id: windowId, title }));
+		},
 		async show() {
 			await invoke("window.show", windowIdPayload(windowId));
 		},
@@ -222,6 +230,9 @@ export function getCurrentWindow(labelOrOptions: string | WindowOptions = "main"
 			return parseBool(raw, "window.is_focused");
 		},
 		setSize: setSizeImpl as WindowHandle["setSize"],
+		async resize(width: number, height: number, logical = true) {
+			await setSizeImpl(width, height, logical);
+		},
 		setPosition: setPositionImpl as WindowHandle["setPosition"],
 		async maximize() {
 			await invoke("window.maximize", windowIdPayload(windowId));

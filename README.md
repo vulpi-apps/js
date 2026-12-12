@@ -2,7 +2,7 @@
 
 Monorepo (npm workspaces) providing the zero-postinstall CLI npm wrapper, canonical TypeScript runtime SDK, Vite plugin, test utilities, plugin SDK, E2E automation driver, and non-reserved official plugin clients for [Vulpi](https://github.com/vulpi-apps/vulpi).
 
-> **Pre-release status:** Packages are aligned at `0.14.0` and verified via `npm pack` + clean-env `--ignore-scripts` installs across `npm`, `pnpm`, `yarn`, and `bun` on Linux, macOS, and Windows CI. Platform CLI packages (`@vulpi-apps/cli-*`) carry unstaged placeholders until release CI builds and injects the signed native `vulpi` binaries via `scripts/stage-cli-binaries.mjs`.
+> **Pre-release status:** Packages are aligned at `0.14.1` and verified via `npm pack` + clean-env `--ignore-scripts` installs across `npm`, `pnpm`, `yarn`, and `bun` on Linux, macOS, and Windows CI. Platform CLI packages (`@vulpi-apps/cli-*`) carry unstaged placeholders until release CI builds and injects the signed native `vulpi` binaries via `scripts/stage-cli-binaries.mjs`.
 
 ## Packages
 

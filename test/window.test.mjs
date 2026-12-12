@@ -11,6 +11,7 @@ test("@vulpi-apps/window binds all 22 window_host commands and move/resize event
 	assert.equal(getSdkSubpathWindow, getCurrentWindow);
 
 	const mock = createMockBridge({
+		"window.set_title": () => "ok",
 		"window.show": () => "ok",
 		"window.hide": () => "ok",
 		"window.focus": () => "ok",
@@ -60,12 +61,14 @@ test("@vulpi-apps/window binds all 22 window_host commands and move/resize event
 		assert.equal(win.label, "main");
 		assert.equal(win.windowId, 0);
 
+		await win.setTitle("Dez Studio");
 		await win.show();
 		await win.hide();
 		await win.setFocus();
 		assert.equal(await win.isFocused(), true);
 		await win.setSize({ width: 1024, height: 768 }, true);
 		await win.setSize(800, 600, false);
+		await win.resize(1280, 720);
 		await win.setPosition({ x: 10, y: 20 });
 		await win.setPosition(30, 40, false);
 		await win.maximize();
@@ -113,6 +116,10 @@ test("@vulpi-apps/window binds all 22 window_host commands and move/resize event
 		offMove();
 		offResize();
 
+		await assert.rejects(
+			win.setTitle(""),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
 		await assert.rejects(
 			win.setSize(0, 100),
 			(e) => e instanceof VulpiError && e.code === "invalid_argument",
