@@ -156,6 +156,7 @@ export async function emit(event: string, payload?: unknown): Promise<void> {
  * | `storage.set` | `"<key>\n<value>"` | `"ok"` |
  * | `storage.delete` | storage key | `"ok"` |
  * | `i18n.locale` | ignored (no payload sent) | flat JSON object as a string |
+ * | `http.get` | absolute URL | response body (native-enforced allowlist) |
  *
  * Like core, the bridge is not yet injected by the native host, so these
  * reject with `bridge_unavailable` outside a Vulpi webview (or without
@@ -334,6 +335,22 @@ export async function i18nLocale(): Promise<LocaleInfo> {
   return parsed as LocaleInfo;
 }
 
+/**
+ * `http.get`: payload is the absolute URL; resolves with the response
+ * body. Which hosts may be fetched is decided natively by the http
+ * plugin's allowlist (https only, except loopback), so this client only
+ * checks the payload shape and propagates native errors unchanged.
+ */
+export async function httpGet(url: string): Promise<string> {
+  if (typeof url !== "string" || url.length === 0) {
+    throw new VulpiError("invalid_argument", "http.get: url must be a non-empty string");
+  }
+  if (url.includes("\n") || url.includes("\r")) {
+    throw new VulpiError("invalid_argument", "http.get: url must contain no newline");
+  }
+  return invoke<string>("http.get", url);
+}
+
 /** Typed client for the native filesystem plugin (`fs.read`/`fs.write`/`fs.list`). */
 export const fs = {
   read: fsRead,
@@ -371,6 +388,12 @@ export const i18n = {
   locale: i18nLocale,
 } as const;
 export type I18nClient = typeof i18n;
+
+/** Typed client for the native http plugin (`http.get`, native host allowlist). */
+export const http = {
+  get: httpGet,
+} as const;
+export type HttpClient = typeof http;
 
 export type MockHandler = (args: unknown) => unknown | Promise<unknown>;
 export type MockHandlers = Record<string, MockHandler | unknown>;

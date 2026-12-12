@@ -7,6 +7,8 @@ import {
   fsList,
   fsRead,
   fsWrite,
+  http,
+  httpGet,
   i18n,
   i18nLocale,
   log,
@@ -23,6 +25,7 @@ import { log as logSubpath } from "../dist/log.js";
 import { os as osSubpath } from "../dist/os.js";
 import { storage as storageSubpath } from "../dist/storage.js";
 import { i18n as i18nSubpath } from "../dist/i18n.js";
+import { http as httpSubpath } from "../dist/http.js";
 
 function cleanGlobal() {
   delete globalThis.__vulpi__;
@@ -45,6 +48,7 @@ function nativeLikeHandlers() {
     "storage.delete": () => "ok",
     "i18n.locale": () =>
       '{"locale":"en_US.UTF-8","language":"en","region":"US","encoding":"UTF-8","timezone":"America/New_York"}',
+    "http.get": (url) => `body-of:${url}`,
   };
 }
 
@@ -297,3 +301,20 @@ test("i18n.locale accepts a bridge that already returns an object", withMock(
     assert.equal((await i18n.locale()).language, "es");
   },
 ));
+
+test("http.get sends the URL as payload and resolves with the body", withMock(nativeLikeHandlers(), async (mock) => {
+  assert.equal(await http.get("https://example.com/x"), "body-of:https://example.com/x");
+  assert.equal(await httpGet("https://example.com/"), "body-of:https://example.com/");
+  assert.strictEqual(httpSubpath.get, httpGet);
+  assert.deepEqual(mock.calls, [
+    { type: "invoke", command: "http.get", args: "https://example.com/x" },
+    { type: "invoke", command: "http.get", args: "https://example.com/" },
+  ]);
+}));
+
+test("http.get validates the URL before touching the bridge", withMock(nativeLikeHandlers(), async (mock) => {
+  await assert.rejects(http.get(""), (e) => e instanceof VulpiError && e.code === "invalid_argument");
+  await assert.rejects(http.get("https://example.com/\nbad"), (e) => e.code === "invalid_argument");
+  await assert.rejects(http.get(42), (e) => e.code === "invalid_argument");
+  assert.deepEqual(mock.calls, []);
+}));
