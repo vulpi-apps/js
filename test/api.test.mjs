@@ -4,7 +4,9 @@ import {
 	app,
 	binaryResourceUrl,
 	cancel,
+	checkGrant,
 	chunkBinaryPayload,
+	convertFileSrc,
 	createInvoker,
 	createStreamChannel,
 	decodeBinaryEnvelope,
@@ -12,9 +14,15 @@ import {
 	encodeBinaryEnvelope,
 	getCurrentWindow,
 	getRendererCapabilities,
+	grants,
 	hasCapability,
 	invoke,
 	invokeBinary,
+	listGrants,
+	paths,
+	registerAssetUrl,
+	revokeAssetUrl,
+	revokeGrant,
 	VulpiError,
 } from "@vulpi-apps/api";
 import { createMockBridge } from "@vulpi-apps/test";
@@ -184,6 +192,64 @@ test("Window, App, capability discovery, renderer capabilities, and createInvoke
 
 		const invoker = createInvoker();
 		assert.equal(await invoker.invoke("echo.typed", "ok"), "typed:ok");
+	} finally {
+		uninstall();
+	}
+});
+
+test("convertFileSrc, registerAssetUrl/revokeAssetUrl, paths, and grants namespaces", async () => {
+	assert.equal(convertFileSrc("/home/alice/my video.mp4"), "asset://localhost/home/alice/my%20video.mp4");
+	assert.equal(convertFileSrc("C:\\Users\\Alice\\file #1.png"), "asset://localhost/C%3A/Users/Alice/file%20%231.png");
+	assert.equal(convertFileSrc("media/clip.webm", "dezapp"), "dezapp://localhost/media/clip.webm");
+	assert.throws(() => convertFileSrc(""), (e) => e instanceof VulpiError && e.code === "invalid_argument");
+	assert.throws(() => convertFileSrc("/tmp/a", "http"), (e) => e instanceof VulpiError && e.code === "invalid_argument");
+
+	const mock = createMockBridge({
+		"asset.register": (payload) => {
+			const parsed = JSON.parse(String(payload));
+			return JSON.stringify({ url: `asset://localhost/${parsed.path.replace(/^\/+/, "")}` });
+		},
+		"asset.revoke": () => "true",
+		"paths.resolve_resource": (p) => `/opt/app/resources/${p}`,
+		"paths.resource_dir": () => "/opt/app/resources",
+		"paths.executable_dir": () => "/opt/app/bin",
+		"paths.app_data_dir": () => "/home/alice/.local/share/app",
+		"paths.app_config_dir": () => "/home/alice/.config/app",
+		"paths.app_cache_dir": () => "/home/alice/.cache/app",
+		"paths.app_log_dir": () => "/home/alice/.local/state/app/logs",
+		"paths.home_dir": () => "/home/alice",
+		"paths.temp_dir": () => "/tmp",
+		"grant.check": () => "true",
+		"grant.list": () =>
+			JSON.stringify([
+				{ id: "g-1", path: "/home/alice/media", mode: "read", persistent: true },
+			]),
+		"grant.revoke": () => "ok",
+	});
+	const uninstall = mock.install();
+	try {
+		assert.equal(
+			await registerAssetUrl("/tmp/clip.mp4", { mimeType: "video/mp4" }),
+			"asset://localhost/tmp/clip.mp4",
+		);
+		assert.equal(await revokeAssetUrl("asset://localhost/tmp/clip.mp4"), true);
+
+		assert.equal(await paths.resolveResource("fonts/inter.woff2"), "/opt/app/resources/fonts/inter.woff2");
+		assert.equal(await paths.resourceDir(), "/opt/app/resources");
+		assert.equal(await paths.executableDir(), "/opt/app/bin");
+		assert.equal(await paths.appDataDir(), "/home/alice/.local/share/app");
+		assert.equal(await paths.appConfigDir(), "/home/alice/.config/app");
+		assert.equal(await paths.appCacheDir(), "/home/alice/.cache/app");
+		assert.equal(await paths.appLogDir(), "/home/alice/.local/state/app/logs");
+		assert.equal(await paths.homeDir(), "/home/alice");
+		assert.equal(await paths.tempDir(), "/tmp");
+
+		assert.equal(await checkGrant("/home/alice/media", "read"), true);
+		assert.equal(await grants.check({ path: "/home/alice/media", mode: "read" }), true);
+		const listed = await listGrants();
+		assert.equal(listed.length, 1);
+		assert.equal(listed[0].id, "g-1");
+		assert.equal(await revokeGrant("g-1"), true);
 	} finally {
 		uninstall();
 	}

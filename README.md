@@ -23,20 +23,21 @@ Monorepo (npm workspaces) providing the zero-postinstall CLI npm wrapper, canoni
 
 | Package | Role |
 |---|---|
-| `@vulpi-apps/api` | Canonical runtime SDK over `window.__vulpi__` (`invoke`, `cancel`, `invokeBinary`, `listen`, `emit`, streaming `Channel` with credit acks & `AbortSignal`, `Window` & `App` APIs, capability & renderer discovery, `VulpiError`) |
-| `@vulpi-apps/sdk` | Compatibility re-export of `@vulpi-apps/api`, `@vulpi-apps/test`, and core plugin clients (including `./fs`, `./log`, `./os`, `./storage`, `./i18n`, `./http` subpaths) |
-| `@vulpi-apps/vite-plugin` | Vite plugin coordinating `vulpi dev` HMR URL discovery, `vulpi build` asset manifest emission (`vulpi-assets-manifest.json`), and TypeScript IPC bindings codegen hooks |
+| `@vulpi-apps/api` | Canonical runtime SDK over `window.__vulpi__` (`invoke`, `cancel`, `invokeBinary`, `listen`, `emit`, streaming `Channel` with credit acks & `AbortSignal`, `convertFileSrc` / `asset.*`, `paths`, `grants`, `Window` & `App` APIs, capability & renderer discovery, `VulpiError`) |
+| `@vulpi-apps/window` | Full native window, monitor, fullscreen, geometry, DevTools, and `window:moved`/`window:resized` event bindings (`window.*` IPC commands) |
+| `@vulpi-apps/sdk` | Compatibility re-export of `@vulpi-apps/api`, `@vulpi-apps/window`, `@vulpi-apps/test`, and core plugin clients (including `./fs`, `./log`, `./os`, `./storage`, `./i18n`, `./http`, `./window`, `./opener`, `./idle` subpaths) |
+| `@vulpi-apps/vite-plugin` | Vite plugin coordinating `vulpi dev` HMR URL discovery, `vulpi build` asset manifest emission (`vulpi-assets-manifest.json`), custom elements/Web Workers passthrough, and TypeScript IPC bindings codegen hooks |
 | `@vulpi-apps/test` | `createMockBridge()` with capability & per-frame origin simulation, IPC fixture harness, and `assertCapabilityDenied` / `assertOriginDenied` / `assertIpcCalled` |
 | `@vulpi-apps/plugin-sdk` | TypeScript plugin author interfaces (`VulpiPlugin`, `PluginManifest`, `PluginContext`, `validatePluginManifest`, `definePlugin`) |
-| `@vulpi-apps/automation` | Headless bridge and W3C WebDriver E2E test driver (`createAutomationSession`) |
+| `@vulpi-apps/automation` | Headless bridge and W3C WebDriver / `WebKitWebDriver` launcher (`createAutomationSession`, `createWebDriverSession` with `VULPI_WEBVIEW_AUTOMATION=1`) |
 
 ### Official Non-Reserved Plugins
 
 | Package | Commands |
 |---|---|
-| `@vulpi-apps/plugin-fs` | `fs.read`, `fs.write`, `fs.list`, `fs.stat`, `fs.mkdir`, `fs.remove`, `fs.copy`, `fs.read_bytes`, `fs.write_bytes` |
+| `@vulpi-apps/plugin-fs` | `fs.read`, `fs.write`, `fs.list`, `fs.stat`, `fs.mkdir`, `fs.remove`, `fs.copy`, `fs.move`, `fs.tree`, `fs.canonical_path`, `fs.temp_folders`, `fs.export_file`, `fs.read_bytes`, `fs.write_bytes` |
 | `@vulpi-apps/plugin-storage` | `storage.get`, `storage.set`, `storage.delete`, `storage.has`, `storage.list` |
-| `@vulpi-apps/plugin-http` | `http.get`, `http.request` |
+| `@vulpi-apps/plugin-http` | `http.get`, `http.request`, `http.stream`, `http.cancel`, `http.download` |
 | `@vulpi-apps/plugin-log` | `log.write` (`debug`, `info`, `warn`, `error`) |
 | `@vulpi-apps/plugin-os` | `os.info` |
 | `@vulpi-apps/plugin-i18n` | `i18n.locale` |
@@ -45,6 +46,8 @@ Monorepo (npm workspaces) providing the zero-postinstall CLI npm wrapper, canoni
 | `@vulpi-apps/plugin-power` | `power.status`, `power:status_changed` |
 | `@vulpi-apps/plugin-connectivity` | `connectivity.status`, `connectivity:changed` |
 | `@vulpi-apps/plugin-printing` | `printing.print`, `printing.export_pdf` |
+| `@vulpi-apps/plugin-opener` | `opener.open_url`, `opener.open_path`, `opener.reveal_in_dir` |
+| `@vulpi-apps/plugin-idle` | `idle.user_idle_ms` |
 
 ## Development & Verification
 

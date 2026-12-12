@@ -3,19 +3,24 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { createAutomationSession } from "@vulpi-apps/automation";
+import { createStreamChannel, VulpiError } from "@vulpi-apps/api";
+import { createAutomationSession, createWebDriverSession } from "@vulpi-apps/automation";
 import { connectivity } from "@vulpi-apps/plugin-connectivity";
 import { fs as pluginFs } from "@vulpi-apps/plugin-fs";
-import { http } from "@vulpi-apps/plugin-http";
+import { cancelHttpStream, downloadFile, http, streamHttp } from "@vulpi-apps/plugin-http";
 import { i18n } from "@vulpi-apps/plugin-i18n";
+import { idle, userIdleMs } from "@vulpi-apps/plugin-idle";
 import { localhost } from "@vulpi-apps/plugin-localhost";
 import { log } from "@vulpi-apps/plugin-log";
 import { oauth } from "@vulpi-apps/plugin-oauth";
+import { opener, openPath, openUrl, revealItemInDir } from "@vulpi-apps/plugin-opener";
 import { os as pluginOs } from "@vulpi-apps/plugin-os";
 import { power } from "@vulpi-apps/plugin-power";
 import { printing } from "@vulpi-apps/plugin-printing";
 import { definePlugin, validatePluginManifest } from "@vulpi-apps/plugin-sdk";
 import { storage } from "@vulpi-apps/plugin-storage";
+import { idle as sdkIdle } from "@vulpi-apps/sdk/idle";
+import { opener as sdkOpener } from "@vulpi-apps/sdk/opener";
 import {
 	assertCapabilityDenied,
 	assertIpcCalled,
@@ -315,10 +320,193 @@ test("all 11 non-reserved @vulpi-apps/plugin-* packages follow core adapter wire
 	}
 });
 
-test("CycloneDX SBOM generation covers all 25 packages and validates cleanly", () => {
+test("CycloneDX SBOM generation covers all 28 packages and validates cleanly", () => {
 	const sbom = generateCycloneDxSbom({ rootDir: ROOT });
 	assert.equal(sbom.bomFormat, "CycloneDX");
 	assert.equal(sbom.specVersion, "1.5");
-	assert.equal(sbom.components.length, 25);
+	assert.equal(sbom.components.length, 28);
 	assert.deepEqual(verifyCycloneDxSbom(sbom), []);
+});
+
+test("Track E: plugin-http streaming/download, plugin-fs multi-root/tree/binary, plugin-opener, plugin-idle", async () => {
+	assert.equal(sdkOpener, opener);
+	assert.equal(sdkIdle, idle);
+
+	const mock = createMockBridge({
+		"http.request": (p) => {
+			const parsed = JSON.parse(String(p));
+			return JSON.stringify({
+				status_code: 200,
+				headers: { "x-redirects": String(parsed.redirects ?? "") },
+				body: typeof parsed.body === "string" ? parsed.body : parsed.body?.type ?? "",
+			});
+		},
+		"http.stream": () => "ok",
+		"http.cancel": () => "true",
+		"http.download": (p) => {
+			const parsed = JSON.parse(String(p));
+			return JSON.stringify({
+				path: `${parsed.root ?? "App"}/${parsed.path ?? "file.bin"}`,
+				size: 4096,
+				content_type: "video/mp4",
+				status_code: 200,
+			});
+		},
+		"fs.read": (p) => {
+			const parsed = JSON.parse(String(p));
+			return `${parsed.root}:${parsed.path}`;
+		},
+		"fs.move": () => "ok",
+		"fs.tree": () =>
+			JSON.stringify([{ path: "clips/a.mp4", name: "a.mp4", is_dir: false, size: 100, modified_ms: 1 }]),
+		"fs.canonical_path": () => "/var/app/clips/a.mp4",
+		"fs.temp_folders": () => JSON.stringify(["/tmp/vulpi-1"]),
+		"fs.export_file": () => "ok",
+		"fs.read_bytes": () => JSON.stringify({ url: "vulpi://ipc-bin/bin-99" }),
+		"fs.write_bytes": () => "ok",
+		"opener.open_url": () => "ok",
+		"opener.open_path": () => "ok",
+		"opener.reveal_in_dir": () => "ok",
+		"idle.user_idle_ms": () => "4200",
+	});
+	const uninstall = mock.install();
+	try {
+		const resText = await http.request({
+			url: "https://api.example.com/v1/chat",
+			method: "POST",
+			body: { type: "text", data: "hi" },
+			redirects: 3,
+		});
+		assert.equal(resText.body, "text");
+		assert.equal(resText.headers["x-redirects"], "3");
+
+		const resBin = await http.request({
+			url: "https://api.example.com/v1/bin",
+			method: "POST",
+			body: new Uint8Array([1, 2, 3]),
+		});
+		assert.equal(resBin.body, "base64");
+
+		const events = [];
+		const ch = createStreamChannel("http-stream-1", {
+			onData: (ev) => events.push(ev),
+		});
+		const handle = await streamHttp(
+			{ url: "https://api.example.com/sse", streamId: "hs-1" },
+			ch,
+		);
+		await mock.emit("channel:http-stream-1:data", {
+			channel_id: "http-stream-1",
+			event: "channel:http-stream-1:data",
+			kind: "data",
+			seq: 1,
+			payload: { kind: "chunk", text: "data: ping\n\n" },
+		});
+		await mock.emit("channel:http-stream-1:end", {});
+		assert.equal(events.length, 1);
+		assert.equal(events[0].text, "data: ping\n\n");
+		assert.equal(await cancelHttpStream(handle.streamId), true);
+
+		const dl = await downloadFile({
+			url: "https://cdn.example.com/clip.mp4",
+			root: "Cache",
+			path: "clip.mp4",
+			maxBytes: 1024 * 1024,
+			contentTypes: ["video/"],
+		});
+		assert.equal(dl.path, "Cache/clip.mp4");
+		assert.equal(dl.size, 4096);
+
+		assert.equal(await pluginFs.read("cfg.json", { root: "App" }), "App:cfg.json");
+		assert.equal(await pluginFs.move("a.txt", "b.txt", { root: "App", dstRoot: "Cache" }), "ok");
+		const tree = await pluginFs.fileTree("clips", { root: "App", depth: 2 });
+		assert.equal(tree[0].name, "a.mp4");
+		assert.equal(await pluginFs.canonicalPath("clips/a.mp4", { root: "App" }), "/var/app/clips/a.mp4");
+		assert.deepEqual(await pluginFs.tempFolders(), ["/tmp/vulpi-1"]);
+		assert.equal(await pluginFs.exportFile("clips/a.mp4", "/home/alice/Desktop/a.mp4", { root: "App", overwrite: true }), "ok");
+		const binBytes = await pluginFs.readBytes("clips/a.mp4", {
+			root: "App",
+			binary: true,
+			fetchImpl: async () => new Response(new Uint8Array([7, 8, 9]), { status: 200 }),
+		});
+		assert.deepEqual(binBytes, new Uint8Array([7, 8, 9]));
+		assert.equal(await pluginFs.writeBytes("out.bin", new Uint8Array([1, 2]), { root: "Cache", binary: true }), "ok");
+
+		await openUrl("https://vulpi.dev");
+		await openPath("notes.txt", { root: "App" });
+		await revealItemInDir("/home/alice/export.mp4");
+		assert.equal(await userIdleMs(), 4200);
+	} finally {
+		uninstall();
+	}
+
+	const nullMock = createMockBridge({ "idle.user_idle_ms": () => "null" });
+	const uninstallNull = nullMock.install();
+	try {
+		assert.equal(await userIdleMs(), null);
+	} finally {
+		uninstallNull();
+	}
+});
+
+test("Track E: createWebDriverSession launches WebKitWebDriver with VULPI_WEBVIEW_AUTOMATION=1 and @vulpi-apps/vite-plugin preserves workers/HMR/custom-elements", async () => {
+	let spawnedCmd = "";
+	let spawnedEnv = {};
+	let killedSignal = "";
+	let exitCb = null;
+	const fakeChild = {
+		killed: false,
+		exitCode: null,
+		once: (ev, cb) => {
+			if (ev === "exit") exitCb = cb;
+			return fakeChild;
+		},
+		kill: (sig) => {
+			killedSignal = sig;
+			fakeChild.exitCode = 0;
+			exitCb?.(0, sig);
+			return true;
+		},
+	};
+	const session = await createWebDriverSession({
+		port: 4445,
+		appBinary: "/tmp/dez-app",
+		spawnImpl: (cmd, _args, opts) => {
+			spawnedCmd = cmd;
+			spawnedEnv = opts.env;
+			return fakeChild;
+		},
+		fetchImpl: async (url, init) => {
+			const u = String(url);
+			if (u.endsWith("/status")) return new Response('{"value":{"ready":true}}', { status: 200 });
+			if (u.endsWith("/session") && init?.method === "POST") {
+				return new Response('{"value":{"sessionId":"wd-1"}}', { status: 200 });
+			}
+			if (u.endsWith("/title")) return new Response('{"value":"Dez App"}', { status: 200 });
+			return new Response('{"value":null}', { status: 200 });
+		},
+	});
+	assert.equal(spawnedCmd, "WebKitWebDriver");
+	assert.equal(spawnedEnv.VULPI_WEBVIEW_AUTOMATION, "1");
+	assert.equal(session.sessionId, "wd-1");
+	assert.equal(await session.driver.title(), "Dez App");
+	await session.stop();
+	assert.equal(killedSignal, "SIGTERM");
+
+	const plugin = vulpiVitePlugin({ emitManifest: true });
+	const userConfig = {
+		command: "serve",
+		worker: { format: "es" },
+		server: { hmr: { overlay: true } },
+	};
+	const patch = plugin.config(userConfig, { command: "serve" });
+	assert.equal(patch.worker, undefined);
+
+	const manifest = createAssetManifest({
+		"worker.mjs": { code: "self.onmessage=()=>{}" },
+		"audio/clip.mp4": { source: new Uint8Array([0, 1]) },
+	});
+	assert.equal(manifest.assets[0].mimeType, "video/mp4");
+	assert.equal(manifest.assets[1].mimeType, "application/javascript; charset=utf-8");
+	assert.equal(new VulpiError("invalid_argument", "boom").code, "invalid_argument");
 });

@@ -44,13 +44,21 @@ export interface ViteMinimalConfig {
 	root?: string;
 	base?: string;
 	command?: "build" | "serve";
+	plugins?: unknown[];
+	worker?: {
+		format?: "es" | "iife";
+		[key: string]: unknown;
+	};
 	build?: {
 		outDir?: string;
+		target?: string | string[];
+		[key: string]: unknown;
 	};
 	server?: {
 		port?: number;
 		strictPort?: boolean;
 		host?: string | boolean;
+		hmr?: boolean | Record<string, unknown>;
 	};
 }
 
@@ -110,8 +118,27 @@ const MIME_BY_EXT: Record<string, string> = {
 	".jpg": "image/jpeg",
 	".jpeg": "image/jpeg",
 	".webp": "image/webp",
+	".avif": "image/avif",
+	".bmp": "image/bmp",
 	".woff2": "font/woff2",
+	".otf": "font/otf",
 	".wasm": "application/wasm",
+	".mp3": "audio/mpeg",
+	".wav": "audio/wav",
+	".ogg": "audio/ogg",
+	".opus": "audio/opus",
+	".m4a": "audio/mp4",
+	".aac": "audio/aac",
+	".flac": "audio/flac",
+	".weba": "audio/webm",
+	".mp4": "video/mp4",
+	".m4v": "video/mp4",
+	".webm": "video/webm",
+	".ogv": "video/ogg",
+	".mov": "video/quicktime",
+	".csv": "text/csv; charset=utf-8",
+	".md": "text/markdown; charset=utf-8",
+	".txt": "text/plain; charset=utf-8",
 };
 
 export function inferMimeType(fileName: string): string {
@@ -240,7 +267,11 @@ export function vulpiVitePlugin(options: VulpiVitePluginOptions = {}) {
 					const parsed = new URL(cfg.devUrl);
 					const port = Number(parsed.port);
 					if (Number.isInteger(port) && port > 0) {
-						patch.server = { port, strictPort: true };
+						patch.server = {
+							...(userConfig.server?.hmr !== undefined ? { hmr: userConfig.server.hmr } : {}),
+							port,
+							strictPort: true,
+						};
 					}
 				} catch {
 					// Ignore non-URL devUrl

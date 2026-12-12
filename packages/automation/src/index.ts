@@ -1,3 +1,5 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import net from "node:net";
 import {
 	VulpiError,
 	type InvokeOptions,
@@ -291,4 +293,176 @@ export function createAutomationSession(
 		return new WebDriverAutomationDriver(options);
 	}
 	return createBridgeAutomationDriver(options);
+}
+
+export interface WebKitWebDriverSessionOptions {
+	/** Existing WebDriver URL; when omitted, `WebKitWebDriver` is spawned locally. */
+	endpointUrl?: string;
+	/** Path or command for WebKitWebDriver (defaults to `"WebKitWebDriver"`). */
+	webdriverBinary?: string;
+	/** Extra CLI args for WebKitWebDriver (defaults to `["--port", String(port)]`). */
+	webdriverArgs?: string[];
+	/** Port for spawned WebKitWebDriver (allocates an ephemeral free port if omitted). */
+	port?: number;
+	host?: string;
+	/** Optional Vulpi app binary passed via `webkitgtk:browserOptions.binary`. */
+	appBinary?: string;
+	appArgs?: string[];
+	cwd?: string;
+	env?: Record<string, string | undefined>;
+	capabilities?: Record<string, unknown>;
+	startupTimeoutMs?: number;
+	fetchImpl?: typeof fetch;
+	spawnImpl?: typeof spawn;
+}
+
+export interface WebDriverSessionHandle {
+	readonly driver: WebDriverAutomationDriver;
+	readonly endpointUrl: string;
+	readonly sessionId: string;
+	readonly env: Record<string, string>;
+	readonly process: ChildProcess | null;
+	stop(): Promise<void>;
+}
+
+async function allocateFreePort(host = "127.0.0.1"): Promise<number> {
+	return await new Promise<number>((resolve, reject) => {
+		const srv = net.createServer();
+		srv.once("error", reject);
+		srv.listen(0, host, () => {
+			const addr = srv.address();
+			const port = typeof addr === "object" && addr ? addr.port : 0;
+			srv.close((err) => {
+				if (err) reject(err);
+				else resolve(port);
+			});
+		});
+	});
+}
+
+async function waitForWebDriverStatus(
+	endpointUrl: string,
+	fetchImpl: typeof fetch,
+	timeoutMs: number,
+	getExitError: () => Error | null,
+): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	let lastErr: unknown;
+	while (Date.now() < deadline) {
+		const exitErr = getExitError();
+		if (exitErr) throw exitErr;
+		try {
+			const res = await fetchImpl(`${endpointUrl}/status`);
+			if (res.ok) return;
+			lastErr = new Error(`status ${res.status}`);
+		} catch (err) {
+			lastErr = err;
+		}
+		await new Promise((r) => setTimeout(r, 40));
+	}
+	throw new VulpiError(
+		"timeout",
+		`WebKitWebDriver did not become ready at ${endpointUrl} within ${timeoutMs}ms: ${String(lastErr ?? "unknown")}`,
+	);
+}
+
+/**
+ * Launches (or connects to) `WebKitWebDriver` with `VULPI_WEBVIEW_AUTOMATION=1`
+ * and starts an active `WebDriverAutomationDriver` session ready for E2E specs.
+ */
+export async function createWebDriverSession(
+	options: WebKitWebDriverSessionOptions = {},
+): Promise<WebDriverSessionHandle> {
+	const host = options.host ?? "127.0.0.1";
+	const fetchImpl = options.fetchImpl ?? fetch;
+	const spawnImpl = options.spawnImpl ?? spawn;
+	const startupTimeoutMs = options.startupTimeoutMs ?? 10_000;
+	const webdriverEnv: Record<string, string> = {
+		VULPI_WEBVIEW_AUTOMATION: "1",
+	};
+
+	let endpointUrl = options.endpointUrl?.replace(/\/+$/, "");
+	let child: ChildProcess | null = null;
+	let exitError: Error | null = null;
+
+	if (!endpointUrl) {
+		const port = options.port ?? (await allocateFreePort(host));
+		endpointUrl = `http://${host}:${port}`;
+		const bin = options.webdriverBinary ?? "WebKitWebDriver";
+		const args = options.webdriverArgs ?? ["--port", String(port)];
+		const mergedEnv: Record<string, string | undefined> = {
+			...process.env,
+			...webdriverEnv,
+			...options.env,
+		};
+		child = spawnImpl(bin, args, {
+			cwd: options.cwd,
+			env: mergedEnv,
+			stdio: "ignore",
+		});
+		child.once("error", (err) => {
+			exitError = new VulpiError(
+				"invalid_response",
+				`Failed to launch ${bin}: ${err.message}`,
+				{ cause: err },
+			);
+		});
+		child.once("exit", (code, signal) => {
+			if (!exitError) {
+				exitError = new VulpiError(
+					"invalid_response",
+					`${bin} exited before ready (code=${String(code)}, signal=${String(signal)})`,
+				);
+			}
+		});
+	}
+
+	const capabilities: Record<string, unknown> = { ...(options.capabilities ?? {}) };
+	if (options.appBinary && !capabilities["webkitgtk:browserOptions"]) {
+		capabilities["webkitgtk:browserOptions"] = {
+			binary: options.appBinary,
+			...(options.appArgs ? { args: options.appArgs } : {}),
+		};
+	}
+
+	const stop = async () => {
+		await driver.close().catch(() => undefined);
+		if (child && !child.killed && child.exitCode === null) {
+			child.kill("SIGTERM");
+			await new Promise<void>((resolve) => {
+				const timer = setTimeout(() => {
+					if (child && child.exitCode === null) {
+						child.kill("SIGKILL");
+					}
+					resolve();
+				}, 1500);
+				child?.once("exit", () => {
+					clearTimeout(timer);
+					resolve();
+				});
+			});
+		}
+	};
+
+	const driver = new WebDriverAutomationDriver({
+		endpointUrl,
+		capabilities,
+		fetchImpl,
+	});
+
+	try {
+		await waitForWebDriverStatus(endpointUrl, fetchImpl, startupTimeoutMs, () => exitError);
+		const sessionId = await driver.startSession();
+		return {
+			driver,
+			endpointUrl,
+			sessionId,
+			env: webdriverEnv,
+			process: child,
+			stop,
+		};
+	} catch (err) {
+		await stop();
+		throw err;
+	}
 }

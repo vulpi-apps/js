@@ -12,9 +12,11 @@
     "packages/plugin-fs",
     "packages/plugin-http",
     "packages/plugin-i18n",
+    "packages/plugin-idle",
     "packages/plugin-localhost",
     "packages/plugin-log",
     "packages/plugin-oauth",
+    "packages/plugin-opener",
     "packages/plugin-os",
     "packages/plugin-power",
     "packages/plugin-printing",
@@ -22,7 +24,8 @@
     "packages/plugin-storage",
     "packages/sdk",
     "packages/test",
-    "packages/vite-plugin"
+    "packages/vite-plugin",
+    "packages/window"
   ],
   "scripts": {
     "build": "tsc -b tsconfig.json",
