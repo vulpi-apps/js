@@ -7,14 +7,22 @@ import {
   fsList,
   fsRead,
   fsWrite,
+  i18n,
+  i18nLocale,
   log,
   logWrite,
   os,
   osInfo,
+  storage,
+  storageDelete,
+  storageGet,
+  storageSet,
 } from "../dist/index.js";
 import { fs as fsSubpath } from "../dist/fs.js";
 import { log as logSubpath } from "../dist/log.js";
 import { os as osSubpath } from "../dist/os.js";
+import { storage as storageSubpath } from "../dist/storage.js";
+import { i18n as i18nSubpath } from "../dist/i18n.js";
 
 function cleanGlobal() {
   delete globalThis.__vulpi__;
@@ -32,6 +40,11 @@ function nativeLikeHandlers() {
     "log.write": (payload) => `rendered:${payload}`,
     "os.info": () =>
       '{"os_name":"linux","arch":"amd64","hostname":"testhost","home_dir":"/home/tester","temp_dir":"/tmp"}',
+    "storage.get": (key) => `value-of:${key}`,
+    "storage.set": () => "ok",
+    "storage.delete": () => "ok",
+    "i18n.locale": () =>
+      '{"locale":"en_US.UTF-8","language":"en","region":"US","encoding":"UTF-8","timezone":"America/New_York"}',
   };
 }
 
@@ -53,6 +66,8 @@ test("subpath exports expose the same clients as the root export", () => {
   assert.equal(fsSubpath, fs);
   assert.equal(logSubpath, log);
   assert.equal(osSubpath, os);
+  assert.equal(storageSubpath, storage);
+  assert.equal(i18nSubpath, i18n);
 });
 
 test("fs.read invokes fs.read with the bare path payload", withMock(nativeLikeHandlers(), async (mock) => {
@@ -172,5 +187,113 @@ test("os.info accepts a bridge that already returns an object", withMock(
   { "os.info": () => ({ os_name: "macos", arch: "arm64", hostname: "h", home_dir: "/Users/t", temp_dir: "/tmp" }) },
   async () => {
     assert.equal((await os.info()).os_name, "macos");
+  },
+));
+
+test("storage.get invokes storage.get with the bare key payload", withMock(nativeLikeHandlers(), async (mock) => {
+  assert.equal(await storage.get("theme"), "value-of:theme");
+  assert.equal(await storageGet("lang"), "value-of:lang");
+  assert.deepEqual(mock.calls, [
+    { type: "invoke", command: "storage.get", args: "theme" },
+    { type: "invoke", command: "storage.get", args: "lang" },
+  ]);
+}));
+
+test("storage.set invokes storage.set with '<key>\\n<value>' payload", withMock(nativeLikeHandlers(), async (mock) => {
+  assert.equal(await storage.set("theme", "dark\nmode"), "ok");
+  assert.equal(await storageSet("empty", ""), "ok");
+  assert.deepEqual(mock.calls, [
+    { type: "invoke", command: "storage.set", args: "theme\ndark\nmode" },
+    { type: "invoke", command: "storage.set", args: "empty\n" },
+  ]);
+}));
+
+test("storage.delete invokes storage.delete with the bare key payload", withMock(nativeLikeHandlers(), async (mock) => {
+  assert.equal(await storage.delete("theme"), "ok");
+  assert.equal(await storageDelete("lang"), "ok");
+  assert.deepEqual(mock.calls, [
+    { type: "invoke", command: "storage.delete", args: "theme" },
+    { type: "invoke", command: "storage.delete", args: "lang" },
+  ]);
+}));
+
+test("i18n.locale invokes i18n.locale with no payload and parses the JSON string", withMock(nativeLikeHandlers(), async (mock) => {
+  const expected = {
+    locale: "en_US.UTF-8",
+    language: "en",
+    region: "US",
+    encoding: "UTF-8",
+    timezone: "America/New_York",
+  };
+  assert.deepEqual(await i18n.locale(), expected);
+  assert.deepEqual(await i18nLocale(), expected);
+  assert.deepEqual(mock.calls, [
+    { type: "invoke", command: "i18n.locale", args: undefined },
+    { type: "invoke", command: "i18n.locale", args: undefined },
+  ]);
+}));
+
+test("storage and i18n clients propagate bridge and handler errors unchanged", withMock(
+  {
+    "storage.get": () => {
+      throw new VulpiError("capability_denied", 'capability denied for command "storage.get"');
+    },
+    "i18n.locale": () => {
+      throw new Error("locale unavailable");
+    },
+  },
+  async () => {
+    await assert.rejects(
+      storage.get("theme"),
+      (e) => e instanceof VulpiError && e.code === "capability_denied",
+    );
+    await assert.rejects(i18n.locale(), /^Error: locale unavailable$/);
+  },
+));
+
+test("storage and i18n clients fail closed on unknown commands like vulpi.ipc", withMock({}, async () => {
+  await assert.rejects(storage.get("x"), (e) => e instanceof VulpiError && e.code === "unknown_command");
+  await assert.rejects(storage.set("x", "v"), (e) => e.code === "unknown_command");
+  await assert.rejects(storage.delete("x"), (e) => e.code === "unknown_command");
+  await assert.rejects(i18n.locale(), (e) => e.code === "unknown_command");
+}));
+
+test("storage and i18n clients reject bridge_unavailable without a bridge", async () => {
+  cleanGlobal();
+  await assert.rejects(storage.get("x"), (e) => e instanceof VulpiError && e.code === "bridge_unavailable");
+  await assert.rejects(storage.set("x", "v"), (e) => e.code === "bridge_unavailable");
+  await assert.rejects(storage.delete("x"), (e) => e.code === "bridge_unavailable");
+  await assert.rejects(i18n.locale(), (e) => e.code === "bridge_unavailable");
+});
+
+test("storage clients validate arguments before invoking", withMock(nativeLikeHandlers(), async (mock) => {
+  await assert.rejects(storage.get(""), (e) => e instanceof VulpiError && e.code === "invalid_argument");
+  await assert.rejects(storage.get("bad\nkey"), (e) => e.code === "invalid_argument");
+  await assert.rejects(storage.get(42), (e) => e.code === "invalid_argument");
+  await assert.rejects(storage.set("", "v"), (e) => e.code === "invalid_argument");
+  await assert.rejects(storage.set("bad\nkey", "v"), (e) => e.code === "invalid_argument");
+  await assert.rejects(storage.set("key", 42), (e) => e.code === "invalid_argument");
+  await assert.rejects(storage.set("key", undefined), (e) => e.code === "invalid_argument");
+  await assert.rejects(storage.delete(""), (e) => e.code === "invalid_argument");
+  await assert.rejects(storage.delete("bad\nkey"), (e) => e.code === "invalid_argument");
+  assert.deepEqual(mock.calls, []);
+}));
+
+test("i18n.locale rejects invalid JSON and non-object results", async () => {
+  await withMock({ "i18n.locale": () => "not-json" }, async () => {
+    await assert.rejects(i18n.locale(), (e) => e instanceof VulpiError && e.code === "invalid_response");
+  })();
+  await withMock({ "i18n.locale": () => '"just-a-string"' }, async () => {
+    await assert.rejects(i18n.locale(), (e) => e.code === "invalid_response");
+  })();
+  await withMock({ "i18n.locale": () => "[1,2]" }, async () => {
+    await assert.rejects(i18n.locale(), (e) => e.code === "invalid_response");
+  })();
+});
+
+test("i18n.locale accepts a bridge that already returns an object", withMock(
+  { "i18n.locale": () => ({ locale: "es_ES.UTF-8", language: "es", region: "ES", encoding: "UTF-8", timezone: "Europe/Madrid" }) },
+  async () => {
+    assert.equal((await i18n.locale()).language, "es");
   },
 ));

@@ -22,6 +22,14 @@
     "./os": {
       "types": "./dist/os.d.ts",
       "import": "./dist/os.js"
+    },
+    "./storage": {
+      "types": "./dist/storage.d.ts",
+      "import": "./dist/storage.js"
+    },
+    "./i18n": {
+      "types": "./dist/i18n.d.ts",
+      "import": "./dist/i18n.js"
     }
   },
   "files": [

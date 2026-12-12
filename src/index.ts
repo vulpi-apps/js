@@ -152,6 +152,10 @@ export async function emit(event: string, payload?: unknown): Promise<void> {
  * | `fs.list` | relative path, or `""` for the root | entries joined by `"\\n"` |
  * | `log.write` | `"<level>:<message>"` (native default is `info`) | rendered log line |
  * | `os.info` | ignored (no payload sent) | flat JSON object as a string |
+ * | `storage.get` | storage key | stored value |
+ * | `storage.set` | `"<key>\n<value>"` | `"ok"` |
+ * | `storage.delete` | storage key | `"ok"` |
+ * | `i18n.locale` | ignored (no payload sent) | flat JSON object as a string |
  *
  * Like core, the bridge is not yet injected by the native host, so these
  * reject with `bridge_unavailable` outside a Vulpi webview (or without
@@ -161,6 +165,15 @@ export async function emit(event: string, payload?: unknown): Promise<void> {
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
+
+/** Locale information returned by `i18n.locale`, mirroring `i18n.info()` in core. */
+export interface LocaleInfo {
+  locale: string;
+  language: string;
+  region: string;
+  encoding: string;
+  timezone: string;
+}
 
 /** Host information returned by `os.info`, mirroring `osinfo.Info` in core. */
 export interface OsInfo {
@@ -185,6 +198,19 @@ function requirePath(path: unknown, caller: string, allowEmpty = false): string 
     );
   }
   return path;
+}
+
+function requireStorageKey(key: unknown, caller: string): string {
+  if (typeof key !== "string" || key.length === 0) {
+    throw new VulpiError("invalid_argument", `${caller}: key must be a non-empty string`);
+  }
+  if (key.includes("\n") || key.includes("\r")) {
+    throw new VulpiError(
+      "invalid_argument",
+      `${caller}: key must fit on the first payload line and contain no newline`,
+    );
+  }
+  return key;
 }
 
 /** `fs.read`: payload is the relative path; resolves with the file contents. */
@@ -261,6 +287,53 @@ export async function osInfo(): Promise<OsInfo> {
   return parsed as OsInfo;
 }
 
+/** `storage.get`: payload is the key; resolves with the stored value. */
+export async function storageGet(key: string): Promise<string> {
+  requireStorageKey(key, "storage.get");
+  return invoke<string>("storage.get", key);
+}
+
+/**
+ * `storage.set`: payload is `"<key>\n<value>"` (value may contain
+ * newlines and may be empty); resolves with the native `"ok"` result.
+ */
+export async function storageSet(key: string, value: string): Promise<string> {
+  requireStorageKey(key, "storage.set");
+  if (typeof value !== "string") {
+    throw new VulpiError("invalid_argument", "storage.set: value must be a string");
+  }
+  return invoke<string>("storage.set", `${key}\n${value}`);
+}
+
+/** `storage.delete`: payload is the key; resolves with the native `"ok"` result. */
+export async function storageDelete(key: string): Promise<string> {
+  requireStorageKey(key, "storage.delete");
+  return invoke<string>("storage.delete", key);
+}
+
+/**
+ * `i18n.locale`: sends no payload and parses the native flat-JSON string
+ * result into a {@link LocaleInfo}. A bridge that already returns an object
+ * is accepted as-is; invalid JSON throws `VulpiError(invalid_response)`.
+ */
+export async function i18nLocale(): Promise<LocaleInfo> {
+  const raw = await invoke<unknown>("i18n.locale");
+  let parsed: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      parsed = JSON.parse(raw);
+    } catch (cause) {
+      throw new VulpiError("invalid_response", "i18n.locale: bridge returned invalid JSON", { cause });
+    }
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new VulpiError("invalid_response", "i18n.locale: bridge returned a non-object result", {
+      cause: raw,
+    });
+  }
+  return parsed as LocaleInfo;
+}
+
 /** Typed client for the native filesystem plugin (`fs.read`/`fs.write`/`fs.list`). */
 export const fs = {
   read: fsRead,
@@ -284,6 +357,20 @@ export const os = {
   info: osInfo,
 } as const;
 export type OsClient = typeof os;
+
+/** Typed client for the native storage plugin (`storage.get`/`storage.set`/`storage.delete`). */
+export const storage = {
+  get: storageGet,
+  set: storageSet,
+  delete: storageDelete,
+} as const;
+export type StorageClient = typeof storage;
+
+/** Typed client for the native i18n plugin (`i18n.locale`). */
+export const i18n = {
+  locale: i18nLocale,
+} as const;
+export type I18nClient = typeof i18n;
 
 export type MockHandler = (args: unknown) => unknown | Promise<unknown>;
 export type MockHandlers = Record<string, MockHandler | unknown>;
