@@ -70,7 +70,7 @@ Unknown commands on the mock fail closed with code `unknown_command`, mirroring 
 Typed clients for the native plugin adapters (`vulpi.plugins.adapters` in core). They go through the same `invoke` bridge, send the native string payloads (not JSON), and propagate bridge/native errors unchanged. They do not add a native bridge — without one they reject with `bridge_unavailable`, as above.
 
 ```ts
-import { fs, i18n, log, os, storage } from "@vulpi-apps/sdk";
+import { fs, http, i18n, log, os, storage } from "@vulpi-apps/sdk";
 // or, tree-shakeable: import { fs } from "@vulpi-apps/sdk/fs";
 
 const text = await fs.read("data/file.txt");       // "fs.read", payload: the path
@@ -82,6 +82,7 @@ const theme = await storage.get("theme");          // "storage.get", payload: th
 await storage.set("theme", "dark");                // "storage.set", payload: "theme\ndark"
 await storage.delete("theme");                     // "storage.delete", payload: the key
 const locale = await i18n.locale();                // "i18n.locale", no payload -> parsed LocaleInfo
+const body = await http.get("https://example.com/"); // "http.get", payload: the URL -> body (native host allowlist)
 ```
 
 | Client | Command | Payload | Resolves with |
@@ -95,6 +96,7 @@ const locale = await i18n.locale();                // "i18n.locale", no payload 
 | `storage.set(key, value)` / `storageSet` | `storage.set` | `"<key>\n<value>"` | native `"ok"` |
 | `storage.delete(key)` / `storageDelete` | `storage.delete` | storage key | native `"ok"` |
 | `i18n.locale()` / `i18nLocale` | `i18n.locale` | none | `LocaleInfo` (`locale`/`language`/`region`/`encoding`/`timezone`) parsed from the native JSON string |
+| `http.get(url)` / `httpGet` | `http.get` | absolute URL | response body; allowed hosts are enforced natively |
 
 Paths and storage keys must fit on the first payload line (no newlines), storage keys must be non-empty, storage values must be strings, and log levels are validated; violations reject with `invalid_argument` before any bridge call. `log.debug/info/warn/error(message)` are level shortcuts. `i18n.locale` (like `os.info`) rejects invalid JSON with `invalid_response`.
 
