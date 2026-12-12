@@ -18,7 +18,6 @@ Monorepo (npm workspaces) providing the zero-postinstall CLI npm wrapper, canoni
 | `@vulpi-apps/cli-darwin-x64` | Native macOS x64 binary wrapper |
 | `@vulpi-apps/cli-darwin-arm64` | Native macOS arm64 binary wrapper |
 | `@vulpi-apps/cli-win32-x64` | Native Windows x64 binary wrapper |
-| `@vulpi-apps/cli-win32-arm64` | Native Windows arm64 binary wrapper |
 
 ### Core Runtime & Tooling
 

@@ -1,21 +1,64 @@
 #!/usr/bin/env node
+import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export const TARGET_SPECS = Object.freeze({
-	"linux-x64": { binaryName: "vulpi", format: "elf" },
-	"linux-arm64": { binaryName: "vulpi", format: "elf" },
-	"linux-x64-musl": { binaryName: "vulpi", format: "elf" },
-	"linux-arm64-musl": { binaryName: "vulpi", format: "elf" },
-	"darwin-x64": { binaryName: "vulpi", format: "macho" },
-	"darwin-arm64": { binaryName: "vulpi", format: "macho" },
-	"win32-x64": { binaryName: "vulpi.exe", format: "pe" },
-	"win32-arm64": { binaryName: "vulpi.exe", format: "pe" },
+	"linux-x64": {
+		binaryName: "vulpi",
+		format: "elf",
+		releaseAsset: (tag) => `vulpi-cli-${tag}-linux-x86_64.tar.gz`,
+	},
+	"linux-arm64": {
+		binaryName: "vulpi",
+		format: "elf",
+		releaseAsset: (tag) => `vulpi-cli-${tag}-linux-arm64.tar.gz`,
+	},
+	"linux-x64-musl": {
+		binaryName: "vulpi",
+		format: "elf",
+		releaseAsset: (tag) => `vulpi-cli-${tag}-linux-x86_64-musl.tar.gz`,
+	},
+	"linux-arm64-musl": {
+		binaryName: "vulpi",
+		format: "elf",
+		releaseAsset: (tag) => `vulpi-cli-${tag}-linux-arm64-musl.tar.gz`,
+	},
+	"darwin-x64": {
+		binaryName: "vulpi",
+		format: "macho",
+		releaseAsset: (tag) => `vulpi-cli-${tag}-darwin-x86_64.tar.gz`,
+	},
+	"darwin-arm64": {
+		binaryName: "vulpi",
+		format: "macho",
+		releaseAsset: (tag) => `vulpi-cli-${tag}-darwin-arm64.tar.gz`,
+	},
+	"win32-x64": {
+		binaryName: "vulpi.exe",
+		format: "pe",
+		releaseAsset: (tag) => `vulpi-cli-${tag}-windows-x86_64.zip`,
+	},
 });
+
+export function parseSha256Sums(content) {
+	const sums = new Map();
+	for (const line of content.split(/\r?\n/)) {
+		const trimmed = line.trim();
+		if (!trimmed) continue;
+		const match = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(trimmed);
+		if (!match) {
+			throw new Error(`Invalid SHA256SUMS line: "${trimmed}"`);
+		}
+		sums.set(path.basename(match[2].trim()), match[1].toLowerCase());
+	}
+	return sums;
+}
 
 export function validateBinaryMagic(filePath, expectedFormat) {
 	const fd = fs.openSync(filePath, "r");
@@ -87,6 +130,9 @@ export function stageBinary(slug, sourcePath, options = {}) {
 				format: spec.format,
 				sha256,
 				size: bytes.byteLength,
+				...(options.releaseTag ? { releaseTag: options.releaseTag } : {}),
+				...(options.archiveAsset ? { archiveAsset: options.archiveAsset } : {}),
+				...(options.archiveSha256 ? { archiveSha256: options.archiveSha256 } : {}),
 				stagedAt: new Date().toISOString(),
 			},
 			null,
@@ -96,30 +142,179 @@ export function stageBinary(slug, sourcePath, options = {}) {
 	return { target: slug, destPath, sha256, size: bytes.byteLength };
 }
 
+export function resetStagedBinaries(options = {}) {
+	const pkgRoot = options.packagesRoot ?? path.join(root, "packages");
+	for (const [slug, spec] of Object.entries(TARGET_SPECS)) {
+		const binDir = path.join(pkgRoot, `cli-${slug}`, "bin");
+		fs.mkdirSync(binDir, { recursive: true });
+		fs.rmSync(path.join(binDir, spec.binaryName), { force: true });
+		fs.rmSync(path.join(binDir, "STAGED.json"), { force: true });
+		fs.writeFileSync(
+			path.join(binDir, "PLACEHOLDER.json"),
+			JSON.stringify(
+				{
+					package: `@vulpi-apps/cli-${slug}`,
+					target: slug,
+					binary: `bin/${spec.binaryName}`,
+					staged: false,
+					note: "Native vulpi CLI binary is injected during release CI via scripts/stage-cli-binaries.mjs. Never claim verified binaries until CI builds and stages them.",
+				},
+				null,
+				2,
+			) + "\n",
+		);
+	}
+}
+
+async function downloadFile(url, destPath, token) {
+	const headers = { "User-Agent": "vulpi-apps-js-staging" };
+	if (token && url.startsWith("https://github.com/")) {
+		headers.Authorization = `Bearer ${token}`;
+	}
+	const res = await fetch(url, { headers, redirect: "follow" });
+	if (!res.ok) {
+		throw new Error(`HTTP ${res.status} downloading ${url}`);
+	}
+	const bytes = new Uint8Array(await res.arrayBuffer());
+	fs.writeFileSync(destPath, bytes);
+	return bytes;
+}
+
+function extractArchive(archivePath, extractDir) {
+	fs.mkdirSync(extractDir, { recursive: true });
+	if (archivePath.endsWith(".tar.gz") || archivePath.endsWith(".tgz")) {
+		execFileSync("tar", ["-xzf", archivePath, "-C", extractDir]);
+		return;
+	}
+	if (archivePath.endsWith(".zip")) {
+		if (process.platform === "win32") {
+			// Windows 10/11 bsdtar handles zip natively; fallback to PowerShell Expand-Archive
+			const tarRes = spawnSync("tar", ["-xf", archivePath, "-C", extractDir], {
+				encoding: "utf8",
+			});
+			if (tarRes.status === 0) return;
+			execFileSync("pwsh", [
+				"-NoProfile",
+				"-Command",
+				`Expand-Archive -LiteralPath '${archivePath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force`,
+			]);
+			return;
+		}
+		const unzipRes = spawnSync("unzip", ["-oq", archivePath, "-d", extractDir], {
+			encoding: "utf8",
+		});
+		if (unzipRes.status === 0) return;
+		execFileSync("python3", ["-m", "zipfile", "-e", archivePath, extractDir]);
+		return;
+	}
+	throw new Error(`Unsupported archive extension: ${archivePath}`);
+}
+
+export async function stageFromRelease(tag, options = {}) {
+	const repo = options.repo ?? "vulpi-apps/vulpi";
+	const token = options.token ?? process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? "";
+	const baseUrl = `https://github.com/${repo}/releases/download/${tag}`;
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vulpi-release-stage-"));
+	try {
+		const sumsPath = path.join(tmpDir, "SHA256SUMS");
+		const sumsBytes = await downloadFile(`${baseUrl}/SHA256SUMS`, sumsPath, token);
+		const sumsMap = parseSha256Sums(Buffer.from(sumsBytes).toString("utf8"));
+
+		const results = [];
+		for (const [slug, spec] of Object.entries(TARGET_SPECS)) {
+			const assetName = spec.releaseAsset(tag);
+			const expectedArchiveSha = sumsMap.get(assetName);
+			if (!expectedArchiveSha) {
+				if (options.strictAll) {
+					throw new Error(`SHA256SUMS in ${repo}@${tag} missing entry for ${assetName}`);
+				}
+				continue;
+			}
+			const archivePath = path.join(tmpDir, assetName);
+			const archiveBytes = await downloadFile(`${baseUrl}/${assetName}`, archivePath, token);
+			const actualArchiveSha = crypto
+				.createHash("sha256")
+				.update(archiveBytes)
+				.digest("hex");
+			if (actualArchiveSha !== expectedArchiveSha) {
+				throw new Error(
+					`Archive SHA-256 mismatch for ${assetName}: expected ${expectedArchiveSha}, got ${actualArchiveSha}`,
+				);
+			}
+			const extractDir = path.join(tmpDir, "extract", slug);
+			extractArchive(archivePath, extractDir);
+			const binaryPath = path.join(extractDir, spec.binaryName);
+			results.push(
+				stageBinary(slug, binaryPath, {
+					packagesRoot: options.packagesRoot,
+					releaseTag: tag,
+					archiveAsset: assetName,
+					archiveSha256: actualArchiveSha,
+				}),
+			);
+		}
+		if (results.length === 0) {
+			throw new Error(`No release binaries staged from ${repo}@${tag}`);
+		}
+		return results;
+	} finally {
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+}
+
 function parseArgs(argv) {
-	const parsed = { inputDir: null, target: null, binary: null, sha256: null, strictAll: false };
+	const parsed = {
+		inputDir: null,
+		target: null,
+		binary: null,
+		sha256: null,
+		fromRelease: null,
+		repo: "vulpi-apps/vulpi",
+		strictAll: false,
+		reset: false,
+	};
 	for (let i = 0; i < argv.length; i += 1) {
 		const arg = argv[i];
 		if (arg === "--input-dir") parsed.inputDir = argv[++i];
 		else if (arg === "--target") parsed.target = argv[++i];
 		else if (arg === "--binary") parsed.binary = argv[++i];
 		else if (arg === "--sha256") parsed.sha256 = argv[++i];
+		else if (arg === "--from-release") parsed.fromRelease = argv[++i];
+		else if (arg === "--repo") parsed.repo = argv[++i];
 		else if (arg === "--strict-all") parsed.strictAll = true;
+		else if (arg === "--reset") parsed.reset = true;
 		else throw new Error(`Unknown argument: ${arg}`);
 	}
 	return parsed;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
 	const args = parseArgs(process.argv.slice(2));
-	const results = [];
-	if (args.target && args.binary) {
+	if (args.reset) {
+		resetStagedBinaries();
+		console.log("Reset staged binaries back to placeholders.");
+		process.exit(0);
+	}
+	let results = [];
+	if (args.fromRelease) {
+		results = await stageFromRelease(args.fromRelease, {
+			repo: args.repo,
+			strictAll: args.strictAll,
+		});
+	} else if (args.target && args.binary) {
 		results.push(stageBinary(args.target, args.binary, { expectedSha256: args.sha256 }));
 	} else if (args.inputDir) {
 		for (const [slug, spec] of Object.entries(TARGET_SPECS)) {
 			const candidate1 = path.join(args.inputDir, slug, spec.binaryName);
-			const candidate2 = path.join(args.inputDir, `vulpi-${slug}${slug.startsWith("win32-") ? ".exe" : ""}`);
-			const found = fs.existsSync(candidate1) ? candidate1 : fs.existsSync(candidate2) ? candidate2 : null;
+			const candidate2 = path.join(
+				args.inputDir,
+				`vulpi-${slug}${slug.startsWith("win32-") ? ".exe" : ""}`,
+			);
+			const found = fs.existsSync(candidate1)
+				? candidate1
+				: fs.existsSync(candidate2)
+					? candidate2
+					: null;
 			if (!found) {
 				if (args.strictAll) {
 					throw new Error(`Missing release binary for "${slug}" in "${args.inputDir}"`);
@@ -133,7 +328,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 		}
 	} else {
 		console.error(
-			"Usage: stage-cli-binaries.mjs --input-dir <dir> [--strict-all] | --target <slug> --binary <path> [--sha256 <hex>]",
+			"Usage: stage-cli-binaries.mjs --from-release <tag> [--repo <owner/repo>] [--strict-all] | --input-dir <dir> [--strict-all] | --target <slug> --binary <path> [--sha256 <hex>] | --reset",
 		);
 		process.exit(2);
 	}

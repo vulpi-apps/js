@@ -10,8 +10,12 @@ on:
         description: Run npm publish with --dry-run (skip live registry upload)
         type: boolean
         default: true
+      vulpi_release_tag:
+        description: Vulpi core GitHub release tag to stage native CLI binaries from
+        type: string
+        default: "v0.14.0"
       binaries_artifact_dir:
-        description: Optional directory containing staged native vulpi binaries
+        description: Optional local directory containing staged native vulpi binaries
         type: string
         default: ""
 
@@ -49,14 +53,20 @@ jobs:
           npm run typecheck
           npm test
 
-      - name: Stage native CLI binaries if supplied
-        if: inputs.binaries_artifact_dir != ''
+      - name: Stage native CLI binaries from directory or vulpi GitHub release
         env:
           BIN_DIR: ${{ inputs.binaries_artifact_dir }}
-        run: node scripts/stage-cli-binaries.mjs --input-dir "$BIN_DIR" --strict-all
+          REL_TAG: ${{ inputs.vulpi_release_tag || github.ref_name || 'v0.14.0' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -n "$BIN_DIR" ]; then
+            node scripts/stage-cli-binaries.mjs --input-dir "$BIN_DIR" --strict-all
+          else
+            node scripts/stage-cli-binaries.mjs --from-release "$REL_TAG" --repo vulpi-apps/vulpi --strict-all
+          fi
 
-      - name: Verify tarballs & clean-env installs
-        run: node scripts/verify-tarballs.mjs --managers npm,yarn --require-all
+      - name: Verify tarballs & clean-env installs (with real staged binaries)
+        run: node scripts/verify-tarballs.mjs --managers npm,yarn --require-all --require-real-cli
 
       - name: Pack release tarballs and generate CycloneDX SBOM
         run: |
