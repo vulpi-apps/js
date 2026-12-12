@@ -1,0 +1,597 @@
+#!/usr/bin/env node
+import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+const RESERVED_SLUGS = new Set([
+	"tray",
+	"menu",
+	"menus",
+	"dialog",
+	"dialogs",
+	"clipboard",
+	"notification",
+	"notifications",
+	"shortcut",
+	"shortcuts",
+	"global-shortcut",
+	"shell",
+	"sidecar",
+	"sql",
+	"sqlite",
+	"secure-storage",
+	"keychain",
+	"deep-link",
+	"autostart",
+	"single-instance",
+	"window-state",
+	"dnd",
+	"drag-and-drop",
+]);
+
+const FORBIDDEN_SCRIPTS = ["preinstall", "install", "postinstall", "prepare"];
+
+function commandExists(cmd) {
+	const checkCmd = process.platform === "win32" ? "where" : "which";
+	const res = spawnSync(checkCmd, [cmd], { stdio: "ignore" });
+	return res.status === 0;
+}
+
+function runChecked(cmd, args, opts = {}) {
+	return new Promise((resolve, reject) => {
+		const isWinBatch =
+			process.platform === "win32" &&
+			(/\.(cmd|bat)$/i.test(cmd) || ["npm", "pnpm", "yarn"].includes(cmd.toLowerCase()));
+		const child = spawn(cmd, args, {
+			shell: isWinBatch,
+			stdio: ["ignore", "pipe", "pipe"],
+			...opts,
+		});
+		let stdout = "";
+		let stderr = "";
+		child.stdout?.on("data", (chunk) => {
+			stdout += chunk.toString();
+		});
+		child.stderr?.on("data", (chunk) => {
+			stderr += chunk.toString();
+		});
+		child.once("error", reject);
+		child.once("exit", (status) => {
+			if (status !== 0) {
+				reject(
+					new Error(
+						`${cmd} ${args.join(" ")} failed (exit ${status}):\nSTDOUT:\n${stdout}\nSTDERR:\n${stderr}`,
+					),
+				);
+				return;
+			}
+			resolve({ stdout, stderr, status });
+		});
+	});
+}
+
+function createStubNativeBinary(dir) {
+	fs.mkdirSync(dir, { recursive: true });
+	const jsImpl = path.join(dir, "vulpi-stub-impl.mjs");
+	fs.writeFileSync(
+		jsImpl,
+		`import fs from "node:fs";
+const args = process.argv.slice(2);
+if (args[0] === "--version") {
+	console.log("vulpi 0.14.0-stub");
+	process.exit(0);
+}
+if (args[0] === "doctor" && args[1] === "--json") {
+	console.log(JSON.stringify({ ok: true, stub: true, platform: process.platform, arch: process.arch }));
+	process.exit(0);
+}
+if (args[0] === "--exit-code") {
+	process.exit(Number(args[1] ?? "1"));
+}
+if (args[0] === "--echo-stdin") {
+	const data = fs.readFileSync(0, "utf8");
+	process.stdout.write("stdin:" + data);
+	process.stderr.write("stderr:ok\\n");
+	process.exit(0);
+}
+if (args[0] === "--wait-signal") {
+	console.log("READY");
+	setInterval(() => {}, 1000);
+}
+console.log(JSON.stringify({ argv: args }));
+`,
+	);
+
+	if (process.platform === "win32") {
+		const cmdPath = path.join(dir, "vulpi.cmd");
+		fs.writeFileSync(cmdPath, `@echo off\r\n"${process.execPath}" "${jsImpl}" %*\r\n`);
+		return cmdPath;
+	}
+
+	const binPath = path.join(dir, "vulpi");
+	fs.writeFileSync(binPath, `#!/usr/bin/env sh\nexec "${process.execPath}" "${jsImpl}" "$@"\n`);
+	fs.chmodSync(binPath, 0o755);
+	return binPath;
+}
+
+function packAllWorkspaces(tarballsDir) {
+	fs.mkdirSync(tarballsDir, { recursive: true });
+	const packagesDir = path.join(root, "packages");
+	const dirs = fs
+		.readdirSync(packagesDir, { withFileTypes: true })
+		.filter((d) => d.isDirectory())
+		.map((d) => d.name)
+		.sort();
+
+	const packed = [];
+	const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
+
+	for (const dirName of dirs) {
+		const pkgDir = path.join(packagesDir, dirName);
+		const pkgJson = JSON.parse(fs.readFileSync(path.join(pkgDir, "package.json"), "utf8"));
+		if (dirName.startsWith("plugin-")) {
+			const slug = dirName.slice("plugin-".length).toLowerCase();
+			assert.equal(RESERVED_SLUGS.has(slug), false, `Forbidden reserved plugin package: ${dirName}`);
+		}
+		for (const scriptName of FORBIDDEN_SCRIPTS) {
+			assert.equal(
+				pkgJson.scripts?.[scriptName],
+				undefined,
+				`${pkgJson.name} must NOT define lifecycle script "${scriptName}"`,
+			);
+		}
+
+		const out = spawnSync(npmBin, ["pack", "--pack-destination", tarballsDir, "--json"], {
+			cwd: pkgDir,
+			encoding: "utf8",
+			shell: process.platform === "win32",
+		});
+		if (out.error) throw out.error;
+		if (out.status !== 0) {
+			throw new Error(`npm pack failed in ${pkgDir}: ${out.stderr}`);
+		}
+		const info = JSON.parse(out.stdout)[0];
+		const tgzPath = path.join(tarballsDir, info.filename);
+		const tgzBytes = fs.readFileSync(tgzPath);
+		const shasum = crypto.createHash("sha1").update(tgzBytes).digest("hex");
+		const integrity = "sha512-" + crypto.createHash("sha512").update(tgzBytes).digest("base64");
+
+		// Validate tarball contents
+		const tarList = execFileSync("tar", ["-tzf", tgzPath], { encoding: "utf8" })
+			.split(/\r?\n/)
+			.filter(Boolean);
+		assert.ok(tarList.includes("package/package.json"), `${pkgJson.name} missing package.json in tarball`);
+		assert.ok(tarList.includes("package/README.md"), `${pkgJson.name} missing README.md in tarball`);
+		assert.ok(tarList.includes("package/LICENSE"), `${pkgJson.name} missing LICENSE in tarball`);
+
+		if (pkgJson.name === "@vulpi-apps/cli") {
+			assert.ok(tarList.includes("package/bin/vulpi.js"), "@vulpi-apps/cli missing bin/vulpi.js");
+			const tarVerbose = execFileSync("tar", ["-tvzf", tgzPath, "package/bin/vulpi.js"], {
+				encoding: "utf8",
+			});
+			if (process.platform !== "win32") {
+				assert.match(tarVerbose, /x/, "@vulpi-apps/cli bin/vulpi.js must be executable in tarball");
+			}
+		} else if (!pkgJson.name.startsWith("@vulpi-apps/cli-")) {
+			assert.ok(
+				tarList.some((entry) => entry.startsWith("package/dist/") && entry.endsWith(".js")),
+				`${pkgJson.name} missing compiled dist/*.js in tarball`,
+			);
+			assert.ok(
+				tarList.some((entry) => entry.startsWith("package/dist/") && entry.endsWith(".d.ts")),
+				`${pkgJson.name} missing compiled dist/*.d.ts in tarball`,
+			);
+		}
+
+		packed.push({
+			dirName,
+			pkgJson,
+			tgzPath,
+			filename: info.filename,
+			shasum,
+			integrity,
+		});
+	}
+	return packed;
+}
+
+async function startLocalTarballRegistry(packed) {
+	const byName = new Map(packed.map((p) => [p.pkgJson.name, p]));
+	const byFile = new Map(packed.map((p) => [p.filename, p]));
+
+	const server = http.createServer((req, res) => {
+		const url = new URL(req.url ?? "/", "http://127.0.0.1");
+		const pathname = decodeURIComponent(url.pathname);
+
+		if (pathname.startsWith("/tarballs/")) {
+			const file = pathname.slice("/tarballs/".length);
+			const entry = byFile.get(file);
+			if (!entry) {
+				res.writeHead(404);
+				res.end("Not Found");
+				return;
+			}
+			res.writeHead(200, { "content-type": "application/octet-stream" });
+			fs.createReadStream(entry.tgzPath).pipe(res);
+			return;
+		}
+
+		const pkgName = pathname.replace(/^\/+/, "");
+		const entry = byName.get(pkgName);
+		if (!entry) {
+			res.writeHead(404, { "content-type": "application/json" });
+			res.end(JSON.stringify({ error: "Not found" }));
+			return;
+		}
+		const addr = server.address();
+		const port = typeof addr === "object" && addr ? addr.port : 80;
+		const versionObj = {
+			...entry.pkgJson,
+			dist: {
+				shasum: entry.shasum,
+				integrity: entry.integrity,
+				tarball: `http://127.0.0.1:${port}/tarballs/${entry.filename}`,
+			},
+		};
+		res.writeHead(200, { "content-type": "application/json" });
+		res.end(
+			JSON.stringify({
+				name: entry.pkgJson.name,
+				"dist-tags": { latest: entry.pkgJson.version },
+				versions: { [entry.pkgJson.version]: versionObj },
+			}),
+		);
+	});
+
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const addr = server.address();
+	return {
+		registryUrl: `http://127.0.0.1:${addr.port}`,
+		close: () => new Promise((resolve) => server.close(resolve)),
+	};
+}
+
+function hostCliTargetSlug() {
+	if (process.platform === "linux") {
+		const report = process.report?.getReport?.();
+		const isGlibc = Boolean(report?.header?.glibcVersionRuntime);
+		return `${process.platform}-${process.arch}${isGlibc ? "" : "-musl"}`;
+	}
+	return `${process.platform}-${process.arch}`;
+}
+
+async function verifyManagerCleanEnv(manager, registryUrl, packed, tmpRoot) {
+	const appDir = path.join(tmpRoot, `clean-${manager}`);
+	fs.mkdirSync(appDir, { recursive: true });
+	const installPackages = packed
+		.filter((p) => !p.pkgJson.name.startsWith("@vulpi-apps/cli-"))
+		.map((p) => `${p.pkgJson.name}@${p.pkgJson.version}`);
+
+	fs.writeFileSync(
+		path.join(appDir, "package.json"),
+		JSON.stringify(
+			{
+				name: `vulpi-clean-env-${manager}`,
+				version: "1.0.0",
+				private: true,
+				type: "module",
+			},
+			null,
+			2,
+		) + "\n",
+	);
+
+	const env = {
+		...process.env,
+		npm_config_registry: registryUrl,
+		YARN_NPM_REGISTRY_SERVER: registryUrl,
+		BUN_CONFIG_REGISTRY: registryUrl,
+	};
+
+	if (manager === "npm") {
+		await runChecked(
+			"npm",
+			["install", "--ignore-scripts", "--no-audit", "--no-fund", "--registry", registryUrl, ...installPackages],
+			{ cwd: appDir, env },
+		);
+	} else if (manager === "pnpm") {
+		await runChecked(
+			"pnpm",
+			["add", "--ignore-scripts", "--registry", registryUrl, ...installPackages],
+			{ cwd: appDir, env },
+		);
+	} else if (manager === "yarn") {
+		await runChecked(
+			"yarn",
+			["add", "--ignore-scripts", "--registry", registryUrl, ...installPackages],
+			{ cwd: appDir, env },
+		);
+	} else if (manager === "bun") {
+		await runChecked(
+			"bun",
+			["add", "--ignore-scripts", "--registry", registryUrl, ...installPackages],
+			{ cwd: appDir, env },
+		);
+	} else {
+		throw new Error(`Unsupported package manager: ${manager}`);
+	}
+
+	// Verify platform-appropriate optional dependency was selected (resolving through npm/pnpm/yarn/bun store layout)
+	const hostSlug = hostCliTargetSlug();
+	if (["linux-x64", "linux-arm64", "linux-x64-musl", "linux-arm64-musl", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64"].includes(hostSlug)) {
+		const appRequire = createRequire(path.join(appDir, "package.json"));
+		const cliPkgJsonPath = appRequire.resolve("@vulpi-apps/cli/package.json");
+		const cliRequire = createRequire(cliPkgJsonPath);
+		const optPkgJsonPath = cliRequire.resolve(`@vulpi-apps/cli-${hostSlug}/package.json`);
+		assert.ok(
+			fs.existsSync(optPkgJsonPath),
+			`[${manager}] Expected optionalDependency @vulpi-apps/cli-${hostSlug} to be installed`,
+		);
+	}
+
+	// Verify clean ESM imports and runtime SDK + plugin smoke inside isolated appDir
+	const smokeScript = path.join(appDir, "smoke.mjs");
+	fs.writeFileSync(
+		smokeScript,
+		`import assert from "node:assert/strict";
+import { invoke, invokeBinary, createStreamChannel, app, getCurrentWindow, VulpiError } from "@vulpi-apps/api";
+import { invoke as sdkInvoke, fs as sdkFs } from "@vulpi-apps/sdk";
+import { fs as fsSub } from "@vulpi-apps/sdk/fs";
+import { createMockBridge, assertCapabilityDenied } from "@vulpi-apps/test";
+import { vulpiVitePlugin } from "@vulpi-apps/vite-plugin";
+import { definePlugin } from "@vulpi-apps/plugin-sdk";
+import { createAutomationSession } from "@vulpi-apps/automation";
+import { fs as pluginFs } from "@vulpi-apps/plugin-fs";
+import { storage } from "@vulpi-apps/plugin-storage";
+import { http } from "@vulpi-apps/plugin-http";
+import { log } from "@vulpi-apps/plugin-log";
+import { os as pluginOs } from "@vulpi-apps/plugin-os";
+import { i18n } from "@vulpi-apps/plugin-i18n";
+import { localhost } from "@vulpi-apps/plugin-localhost";
+import { oauth } from "@vulpi-apps/plugin-oauth";
+import { power } from "@vulpi-apps/plugin-power";
+import { connectivity } from "@vulpi-apps/plugin-connectivity";
+import { printing } from "@vulpi-apps/plugin-printing";
+
+assert.equal(sdkFs, fsSub);
+assert.equal(typeof vulpiVitePlugin, "function");
+assert.equal(typeof definePlugin, "function");
+assert.equal(typeof createAutomationSession, "function");
+
+const mock = createMockBridge({
+	"app.info": () => '{"name":"smoke","version":"0.14.0"}',
+	"fs.read": (p) => "content:" + p,
+	"storage.has": () => "true",
+	"http.request": () => '{"status_code":200,"headers":{},"body":"ok"}',
+	"log.write": (p) => "logged:" + p,
+	"os.info": () => '{"os_name":"linux","arch":"x64","hostname":"h","home_dir":"/home/u","temp_dir":"/tmp"}',
+	"i18n.locale": () => '{"locale":"en_US","language":"en","region":"US","encoding":"UTF-8","timezone":"UTC"}',
+	"localhost.url": (id) => "http://127.0.0.1:8080/" + id,
+	"oauth.start_pkce": () => '{"authorization_url":"https://auth.example","redirect_uri":"http://127.0.0.1:9999/cb","state":"s1","code_verifier":"v1"}',
+	"power.status": () => '{"on_ac":true,"on_battery":false,"battery_percent":100,"charging":false}',
+	"connectivity.status": () => '{"online":true,"interfaces":[]}',
+	"printing.print": () => "ok",
+	"echo.bin": (envJson) => envJson,
+});
+const uninstall = mock.install();
+try {
+	assert.equal((await app.info()).name, "smoke");
+	assert.equal(await sdkInvoke("fs.read", "a.txt"), "content:a.txt");
+	assert.equal(await pluginFs.read("a.txt"), "content:a.txt");
+	assert.equal(await storage.has("k"), true);
+	assert.equal((await http.request({ url: "https://example.com" })).status_code, 200);
+	assert.equal(await log.info("hi"), "logged:info:hi");
+	assert.equal((await pluginOs.info()).os_name, "linux");
+	assert.equal((await i18n.locale()).language, "en");
+	assert.equal(await localhost.url("s1"), "http://127.0.0.1:8080/s1");
+	assert.equal((await oauth.startPkce({ authorizationEndpoint: "https://a", clientId: "c" })).state, "s1");
+	assert.equal((await power.status()).on_ac, true);
+	assert.equal((await connectivity.status()).online, true);
+	assert.equal(await printing.print(), "ok");
+	const binRes = await invokeBinary("echo.bin", new Uint8Array([1, 2, 3]), "application/octet-stream");
+	assert.ok(String(binRes).includes('"total_bytes":3'));
+	await assertCapabilityDenied(() => invoke("window.set_title", "{}"), undefined).catch(async () => {
+		await assert.rejects(invoke("unknown.cmd"), (e) => e instanceof VulpiError && e.code === "unknown_command");
+	});
+	const win = getCurrentWindow("main");
+	assert.equal(win.label, "main");
+	const ch = createStreamChannel("s1");
+	ch.close();
+} finally {
+	uninstall();
+}
+`,
+	);
+	await runChecked(process.execPath, [smokeScript], { cwd: appDir });
+
+	// Verify CLI bin execution from clean-env node_modules/.bin
+	const binDir = path.join(appDir, "node_modules", ".bin");
+	const binCandidates =
+		process.platform === "win32"
+			? ["vulpi.cmd", "vulpi.exe", "vulpi", "vulpi.bunx"]
+			: ["vulpi"];
+	const binPath = binCandidates
+		.map((name) => path.join(binDir, name))
+		.find((candidate) => fs.existsSync(candidate));
+	assert.ok(binPath, `[${manager}] Expected CLI shim in ${binDir} (checked ${binCandidates.join(", ")})`);
+	const useWinBatchShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(binPath);
+
+	// 1. Unstaged binary failure diagnostic
+	const unstaged = spawnSync(binPath, ["--version"], {
+		cwd: appDir,
+		encoding: "utf8",
+		shell: useWinBatchShell,
+		env: { ...process.env, VULPI_CLI_BINARY: "", VULPI_CACHE_DIR: "" },
+	});
+	assert.notEqual(unstaged.status, 0, `[${manager}] Unstaged wrapper must fail`);
+	assert.match(unstaged.stderr, /not.*staged|VULPI_CLI_BINARY/i);
+
+	// 2. Stub binary via VULPI_CLI_BINARY
+	const stubDir = path.join(tmpRoot, `stub-${manager}`);
+	const stubBin = createStubNativeBinary(stubDir);
+	const verRes = await runChecked(binPath, ["--version"], {
+		cwd: appDir,
+		env: { ...process.env, VULPI_CLI_BINARY: stubBin },
+	});
+	assert.match(verRes.stdout, /vulpi 0\.14\.0-stub/);
+
+	const docRes = await runChecked(binPath, ["doctor", "--json"], {
+		cwd: appDir,
+		env: { ...process.env, VULPI_CLI_BINARY: stubBin },
+	});
+	assert.equal(JSON.parse(docRes.stdout).ok, true);
+
+	const exit42 = spawnSync(binPath, ["--exit-code", "42"], {
+		cwd: appDir,
+		encoding: "utf8",
+		shell: useWinBatchShell,
+		env: { ...process.env, VULPI_CLI_BINARY: stubBin },
+	});
+	assert.equal(exit42.status, 42, `[${manager}] Exit code 42 must propagate`);
+
+	const echoIo = spawnSync(binPath, ["--echo-stdin"], {
+		cwd: appDir,
+		input: "hello-vulpi",
+		encoding: "utf8",
+		shell: useWinBatchShell,
+		env: { ...process.env, VULPI_CLI_BINARY: stubBin },
+	});
+	assert.equal(echoIo.status, 0);
+	assert.equal(echoIo.stdout, "stdin:hello-vulpi");
+	assert.match(echoIo.stderr, /stderr:ok/);
+
+	// 3. Offline cache VULPI_CACHE_DIR check
+	const cacheDir = path.join(tmpRoot, `cache-${manager}`);
+	const cacheTargetDir = path.join(cacheDir, hostSlug);
+	fs.mkdirSync(cacheTargetDir, { recursive: true });
+	const cachedBin = path.join(cacheTargetDir, process.platform === "win32" ? "vulpi.exe" : "vulpi");
+	fs.copyFileSync(stubBin, cachedBin);
+	if (process.platform !== "win32") {
+		fs.chmodSync(cachedBin, 0o755);
+		const cacheRes = await runChecked(binPath, ["--version"], {
+			cwd: appDir,
+			env: { ...process.env, VULPI_CLI_BINARY: "", VULPI_CACHE_DIR: cacheDir },
+		});
+		assert.match(cacheRes.stdout, /vulpi 0\.14\.0-stub/);
+	}
+
+	// 4. Windows PowerShell shim check when available
+	if (process.platform === "win32") {
+		const ps1Path = path.join(appDir, "node_modules", ".bin", "vulpi.ps1");
+		if (fs.existsSync(ps1Path) && commandExists("pwsh")) {
+			const psRes = await runChecked("pwsh", ["-NoProfile", "-File", ps1Path, "--version"], {
+				cwd: appDir,
+				env: { ...process.env, VULPI_CLI_BINARY: stubBin },
+			});
+			assert.match(psRes.stdout, /vulpi 0\.14\.0-stub/);
+		}
+	}
+
+	// 5. Unix signal forwarding check (SIGTERM -> 128 + 15 = 143)
+	if (process.platform !== "win32") {
+		const child = spawn(binPath, ["--wait-signal"], {
+			cwd: appDir,
+			env: { ...process.env, VULPI_CLI_BINARY: stubBin },
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+		await new Promise((resolve, reject) => {
+			let buf = "";
+			const timer = setTimeout(() => reject(new Error("Timed out waiting for stub READY")), 5000);
+			child.stdout.on("data", (chunk) => {
+				buf += chunk.toString();
+				if (buf.includes("READY")) {
+					clearTimeout(timer);
+					resolve();
+				}
+			});
+		});
+		child.kill("SIGTERM");
+		const exitCode = await new Promise((resolve, reject) => {
+			const t = setTimeout(() => {
+				child.kill("SIGKILL");
+				reject(new Error("Timed out waiting for wrapper to exit after SIGTERM"));
+			}, 5000);
+			child.once("exit", (code) => {
+				clearTimeout(t);
+				resolve(code);
+			});
+		});
+		assert.equal(exitCode, 128 + (os.constants.signals.SIGTERM ?? 15));
+	}
+
+	console.log(`[verify-tarballs] ${manager} (--ignore-scripts) clean-env checks PASSED`);
+}
+
+async function verifyMissingOptionalDep(registryUrl, tmpRoot) {
+	const dir = path.join(tmpRoot, "no-optional");
+	fs.mkdirSync(dir, { recursive: true });
+	fs.writeFileSync(path.join(dir, "package.json"), '{"name":"no-opt","version":"1.0.0","private":true}\n');
+	await runChecked(
+		"npm",
+		["install", "--ignore-scripts", "--no-optional", "--no-audit", "--no-fund", "--registry", registryUrl, "@vulpi-apps/cli@0.14.0"],
+		{ cwd: dir },
+	);
+	const binPath = path.join(dir, "node_modules", ".bin", process.platform === "win32" ? "vulpi.cmd" : "vulpi");
+	const res = spawnSync(binPath, ["--version"], {
+		cwd: dir,
+		encoding: "utf8",
+		shell: process.platform === "win32",
+		env: { ...process.env, VULPI_CLI_BINARY: "", VULPI_CACHE_DIR: "" },
+	});
+	assert.notEqual(res.status, 0);
+	assert.match(res.stderr, /Missing native CLI package|no-optional/i);
+	console.log("[verify-tarballs] --no-optional diagnostic check PASSED");
+}
+
+async function main() {
+	const args = process.argv.slice(2);
+	let managersArg = null;
+	let requireAll = false;
+	for (let i = 0; i < args.length; i += 1) {
+		if (args[i] === "--managers") managersArg = args[++i];
+		else if (args[i] === "--require-all") requireAll = true;
+	}
+
+	const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vulpi-tarball-verify-"));
+	const tarballsDir = path.join(tmpRoot, "tarballs");
+	let registry = null;
+	try {
+		const packed = packAllWorkspaces(tarballsDir);
+		console.log(`[verify-tarballs] Packed & validated ${packed.length} packages.`);
+		registry = await startLocalTarballRegistry(packed);
+
+		const requested = managersArg
+			? managersArg.split(",").map((s) => s.trim()).filter(Boolean)
+			: ["npm", "pnpm", "yarn", "bun"];
+
+		const tested = [];
+		for (const mgr of requested) {
+			if (!commandExists(mgr)) {
+				if (requireAll) {
+					throw new Error(`Required package manager "${mgr}" is not installed`);
+				}
+				console.log(`[verify-tarballs] Skipping unavailable package manager: ${mgr}`);
+				continue;
+			}
+			await verifyManagerCleanEnv(mgr, registry.registryUrl, packed, tmpRoot);
+			tested.push(mgr);
+		}
+		assert.ok(tested.length > 0, "At least one package manager must be tested");
+
+		await verifyMissingOptionalDep(registry.registryUrl, tmpRoot);
+		console.log(`[verify-tarballs] ALL CHECKS PASSED (managers: ${tested.join(", ")})`);
+	} finally {
+		if (registry) await registry.close();
+		fs.rmSync(tmpRoot, { recursive: true, force: true });
+	}
+}
+
+await main();

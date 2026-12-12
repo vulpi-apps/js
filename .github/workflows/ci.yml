@@ -1,12 +1,126 @@
 name: CI
-on: [push, pull_request]
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    name: Workspace Build, Typecheck & Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: '22' }
-      - run: npm ci && npm test
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies cleanly (--ignore-scripts)
+        run: npm install --ignore-scripts --no-audit --no-fund --prefer-offline
+
+      - name: Typecheck all workspaces
+        run: npm run typecheck
+
+      - name: Run unit & integration tests
+        run: npm test
+
+      - name: Generate and verify CycloneDX SBOM
+        run: npm run sbom
+
+      - name: Upload CycloneDX SBOM
+        if: matrix.os == 'ubuntu-24.04'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cyclonedx-sbom
+          path: sbom.cdx.json
+
+  tarball-matrix:
+    name: Clean-Env Tarball (${{ matrix.os }} / ${{ matrix.manager }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+        manager: [npm, pnpm, yarn, bun]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Setup pnpm
+        if: matrix.manager == 'pnpm'
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: "10"
+
+      - name: Setup Yarn Classic
+        if: matrix.manager == 'yarn'
+        run: npm install -g --ignore-scripts yarn@1.22.22
+
+      - name: Setup Bun
+        if: matrix.manager == 'bun'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - name: Install workspace dependencies (--ignore-scripts)
+        run: npm install --ignore-scripts --no-audit --no-fund --prefer-offline
+
+      - name: Build workspace packages
+        run: npm run build
+
+      - name: Verify tarballs & clean-env --ignore-scripts execution
+        run: node scripts/verify-tarballs.mjs --managers ${{ matrix.manager }} --require-all
+
+  ci-gate:
+    name: CI Gate
+    needs:
+      - test
+      - tarball-matrix
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify CI Gate status
+        env:
+          TEST_RES: ${{ needs.test.result }}
+          TARBALL_RES: ${{ needs.tarball-matrix.result }}
+        run: |
+          echo "test=$TEST_RES"
+          echo "tarball-matrix=$TARBALL_RES"
+          for r in "$TEST_RES" "$TARBALL_RES"; do
+            case "$r" in
+              success) ;;
+              *) echo "Upstream job failed or was cancelled: $r"; exit 1 ;;
+            esac
+          done

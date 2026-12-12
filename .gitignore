@@ -1,3 +1,11 @@
 node_modules/
 dist/
+packages/*/dist/
+packages/*/*.tsbuildinfo
+*.tsbuildinfo
+*.tgz
+.tmp-tarballs/
+sbom.cdx.json
 *.log
+megalinter-reports/
+mega-linter.log

@@ -1,0 +1,7 @@
+{
+  "package": "@vulpi-apps/cli-win32-arm64",
+  "target": "win32-arm64",
+  "binary": "bin/vulpi.exe",
+  "staged": false,
+  "note": "Native vulpi CLI binary is injected during release CI via scripts/stage-cli-binaries.mjs. Never claim verified binaries until CI builds and stages them."
+}

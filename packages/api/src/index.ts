@@ -1,0 +1,1006 @@
+export type VulpiErrorCode =
+	| "bridge_unavailable"
+	| "invalid_argument"
+	| "invalid_response"
+	| "unknown_command"
+	| "unknown_event"
+	| "capability_denied"
+	| "timeout"
+	| "aborted"
+	| "channel_closed"
+	| "channel_error"
+	| string;
+
+export class VulpiError extends Error {
+	readonly code: VulpiErrorCode;
+	override readonly cause: unknown;
+
+	constructor(code: VulpiErrorCode, message: string, options?: { cause?: unknown }) {
+		super(message);
+		this.name = "VulpiError";
+		this.code = code;
+		this.cause = options?.cause;
+	}
+}
+
+export type VulpiHandler<TPayload = unknown> = (payload: TPayload) => void;
+export type Unsubscribe = () => void;
+
+export interface InvokeOptions {
+	timeoutMs?: number;
+	signal?: AbortSignal;
+	/** Optional explicit correlation id for cancellation tracking. */
+	requestId?: string;
+}
+
+export interface NativeChannelHandlers<TPayload = unknown> {
+	onData?: (payload: TPayload) => void;
+	onEnd?: (payload?: unknown) => void;
+	onError?: (error: unknown) => void;
+}
+
+/** Bridge injected by the native Vulpi webview host as `window.__vulpi__`. */
+export interface VulpiBridge {
+	invoke(command: string, args?: unknown, options?: InvokeOptions): Promise<unknown>;
+	invokeBinary?(
+		command: string,
+		bytes: Uint8Array,
+		mimeType?: string,
+		options?: InvokeOptions,
+	): Promise<unknown>;
+	cancel?(id: string): boolean | Promise<boolean>;
+	listen?(event: string, handler: VulpiHandler): Unsubscribe | Promise<Unsubscribe>;
+	listenChannel?(id: string, handlers: NativeChannelHandlers): Unsubscribe;
+	emit?(event: string, payload?: unknown): Promise<void> | void;
+	/** Aliases accepted from hosts that use on/off naming. */
+	on?(event: string, handler: VulpiHandler): Unsubscribe | Promise<Unsubscribe>;
+}
+
+export interface VulpiGlobal {
+	__vulpi__?: VulpiBridge;
+}
+
+type AnyGlobal = {
+	window?: VulpiGlobal;
+	__vulpi__?: VulpiBridge;
+};
+
+let nextRequestCounter = 0;
+
+function makeId(prefix: string): string {
+	nextRequestCounter += 1;
+	return `${prefix}-${Date.now().toString(36)}-${nextRequestCounter.toString(36)}`;
+}
+
+function resolveBridge(): VulpiBridge | undefined {
+	const g = globalThis as unknown as AnyGlobal;
+	return g.window?.__vulpi__ ?? g.__vulpi__;
+}
+
+export function getBridge(): VulpiBridge {
+	const bridge = resolveBridge();
+	if (!bridge || typeof bridge.invoke !== "function") {
+		throw new VulpiError(
+			"bridge_unavailable",
+			"Vulpi bridge unavailable: window.__vulpi__ is not present. " +
+				"Run inside a Vulpi webview or install createMockBridge() from @vulpi-apps/test.",
+		);
+	}
+	return bridge;
+}
+
+export function isBridgeAvailable(): boolean {
+	try {
+		getBridge();
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function bestEffortCancel(bridge: VulpiBridge, id: string): void {
+	try {
+		if (typeof bridge.cancel === "function") {
+			void Promise.resolve(bridge.cancel(id)).catch(() => false);
+			return;
+		}
+		void bridge.invoke("ipc.cancel", id).catch(() => false);
+	} catch {
+		// Ignore cancellation transport failures during teardown/abort
+	}
+}
+
+export async function cancel(id: string): Promise<boolean> {
+	if (typeof id !== "string" || id.length === 0) {
+		throw new VulpiError("invalid_argument", "cancel: id must be a non-empty string");
+	}
+	const bridge = getBridge();
+	if (typeof bridge.cancel === "function") {
+		return Boolean(await bridge.cancel(id));
+	}
+	const res = await bridge.invoke("ipc.cancel", id);
+	return res === true || res === "true";
+}
+
+export async function invoke<T = unknown>(
+	command: string,
+	args?: unknown,
+	options?: InvokeOptions,
+): Promise<T> {
+	if (typeof command !== "string" || command.length === 0) {
+		throw new VulpiError("invalid_argument", "invoke: command must be a non-empty string");
+	}
+	if (options?.signal?.aborted) {
+		throw new VulpiError("aborted", `invoke("${command}"): request aborted`, {
+			cause: options.signal.reason,
+		});
+	}
+	const bridge = getBridge();
+	const timeoutMs =
+		typeof options?.timeoutMs === "number" && options.timeoutMs > 0
+			? options.timeoutMs
+			: undefined;
+	const signal = options?.signal;
+
+	if (timeoutMs === undefined && signal === undefined) {
+		return (await bridge.invoke(command, args)) as T;
+	}
+
+	const requestId = options?.requestId ?? makeId("vulpi");
+
+	return await new Promise<T>((resolve, reject) => {
+		let settled = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+
+		const cleanup = () => {
+			if (timer !== undefined) {
+				clearTimeout(timer);
+				timer = undefined;
+			}
+			if (signal && onAbort) {
+				signal.removeEventListener("abort", onAbort);
+			}
+		};
+
+		const onAbort = signal
+			? () => {
+					if (settled) return;
+					settled = true;
+					cleanup();
+					bestEffortCancel(bridge, requestId);
+					reject(
+						new VulpiError("aborted", `invoke("${command}"): request aborted`, {
+							cause: signal.reason,
+						}),
+					);
+				}
+			: undefined;
+
+		if (signal && onAbort) {
+			signal.addEventListener("abort", onAbort, { once: true });
+		}
+
+		if (timeoutMs !== undefined) {
+			timer = setTimeout(() => {
+				if (settled) return;
+				settled = true;
+				cleanup();
+				bestEffortCancel(bridge, requestId);
+				reject(
+					new VulpiError(
+						"timeout",
+						`invoke("${command}"): request timed out after ${timeoutMs}ms`,
+					),
+				);
+			}, timeoutMs);
+		}
+
+		Promise.resolve()
+			.then(() => bridge.invoke(command, args, { ...options, requestId }))
+			.then(
+				(res) => {
+					if (settled) return;
+					settled = true;
+					cleanup();
+					resolve(res as T);
+				},
+				(err) => {
+					if (settled) return;
+					settled = true;
+					cleanup();
+					reject(err);
+				},
+			);
+	});
+}
+
+export const IPC_BIN_PREFIX = "vulpi://ipc-bin/";
+export const DEFAULT_MAX_BINARY_BYTES = 16 * 1024 * 1024;
+export const DEFAULT_BINARY_CHUNK_BYTES = 64 * 1024;
+
+export interface BinaryEnvelope {
+	id: string;
+	mime_type: string;
+	total_bytes: number;
+	data_b64: string;
+}
+
+export interface BinaryChunk {
+	id: string;
+	index: number;
+	total_chunks: number;
+	total_bytes: number;
+	mime_type: string;
+	data_b64: string;
+	is_last: boolean;
+}
+
+function toUint8Array(data: Uint8Array | ArrayBuffer): Uint8Array {
+	return data instanceof Uint8Array ? data : new Uint8Array(data);
+}
+
+type BufferLike = {
+	from(
+		input: ArrayBufferLike | string,
+		byteOffsetOrEncoding?: number | string,
+		length?: number,
+	): Uint8Array & { toString(encoding: string): string };
+};
+
+export function encodeBase64(bytes: Uint8Array): string {
+	const buf = (globalThis as unknown as { Buffer?: BufferLike }).Buffer;
+	if (typeof buf?.from === "function") {
+		return buf.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+	}
+	let binary = "";
+	const chunkSize = 0x8000;
+	for (let i = 0; i < bytes.length; i += chunkSize) {
+		const slice = bytes.subarray(i, i + chunkSize);
+		binary += String.fromCharCode(...slice);
+	}
+	return btoa(binary);
+}
+
+export function decodeBase64(b64: string): Uint8Array {
+	const buf = (globalThis as unknown as { Buffer?: BufferLike }).Buffer;
+	if (typeof buf?.from === "function") {
+		const raw = buf.from(b64, "base64");
+		return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+	}
+	const binary = atob(b64);
+	const out = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i += 1) {
+		out[i] = binary.charCodeAt(i);
+	}
+	return out;
+}
+
+export function encodeBinaryEnvelope(
+	data: Uint8Array | ArrayBuffer,
+	mimeType = "application/octet-stream",
+	id = makeId("bin"),
+): BinaryEnvelope {
+	const bytes = toUint8Array(data);
+	return {
+		id,
+		mime_type: mimeType || "application/octet-stream",
+		total_bytes: bytes.byteLength,
+		data_b64: encodeBase64(bytes),
+	};
+}
+
+export function decodeBinaryEnvelope(raw: string | BinaryEnvelope): {
+	id: string;
+	mimeType: string;
+	totalBytes: number;
+	data: Uint8Array;
+} {
+	let env: unknown = raw;
+	if (typeof raw === "string") {
+		try {
+			env = JSON.parse(raw);
+		} catch (cause) {
+			throw new VulpiError("invalid_response", "decodeBinaryEnvelope: invalid JSON", { cause });
+		}
+	}
+	if (!env || typeof env !== "object") {
+		throw new VulpiError("invalid_response", "decodeBinaryEnvelope: expected envelope object");
+	}
+	const obj = env as Partial<BinaryEnvelope>;
+	if (typeof obj.id !== "string" || obj.id.length === 0) {
+		throw new VulpiError("invalid_response", "decodeBinaryEnvelope: missing id");
+	}
+	const data = obj.data_b64 ? decodeBase64(obj.data_b64) : new Uint8Array(0);
+	return {
+		id: obj.id,
+		mimeType: obj.mime_type || "application/octet-stream",
+		totalBytes: typeof obj.total_bytes === "number" ? obj.total_bytes : data.byteLength,
+		data,
+	};
+}
+
+export function chunkBinaryPayload(
+	data: Uint8Array | ArrayBuffer,
+	options: {
+		id?: string;
+		mimeType?: string;
+		chunkSize?: number;
+	} = {},
+): BinaryChunk[] {
+	const bytes = toUint8Array(data);
+	const id = options.id && options.id.length > 0 ? options.id : makeId("bin");
+	const mimeType = options.mimeType || "application/octet-stream";
+	const chunkSize =
+		typeof options.chunkSize === "number" && options.chunkSize > 0
+			? options.chunkSize
+			: DEFAULT_BINARY_CHUNK_BYTES;
+
+	if (bytes.byteLength === 0) {
+		return [
+			{
+				id,
+				index: 0,
+				total_chunks: 1,
+				total_bytes: 0,
+				mime_type: mimeType,
+				data_b64: "",
+				is_last: true,
+			},
+		];
+	}
+
+	const totalChunks = Math.ceil(bytes.byteLength / chunkSize);
+	const chunks: BinaryChunk[] = [];
+	for (let i = 0; i < totalChunks; i += 1) {
+		const start = i * chunkSize;
+		const end = Math.min(start + chunkSize, bytes.byteLength);
+		chunks.push({
+			id,
+			index: i,
+			total_chunks: totalChunks,
+			total_bytes: bytes.byteLength,
+			mime_type: mimeType,
+			data_b64: encodeBase64(bytes.subarray(start, end)),
+			is_last: i === totalChunks - 1,
+		});
+	}
+	return chunks;
+}
+
+export function binaryResourceUrl(id: string): string {
+	if (typeof id !== "string" || id.length === 0 || id.includes("/") || id.includes("..")) {
+		throw new VulpiError("invalid_argument", `binaryResourceUrl: invalid id "${id}"`);
+	}
+	return `${IPC_BIN_PREFIX}${id}`;
+}
+
+export async function invokeBinary<T = unknown>(
+	command: string,
+	bytes: Uint8Array | ArrayBuffer,
+	mimeType = "application/octet-stream",
+	options?: InvokeOptions,
+): Promise<T> {
+	if (typeof command !== "string" || command.length === 0) {
+		throw new VulpiError("invalid_argument", "invokeBinary: command must be a non-empty string");
+	}
+	if (options?.signal?.aborted) {
+		throw new VulpiError("aborted", `invokeBinary("${command}"): request aborted`, {
+			cause: options.signal.reason,
+		});
+	}
+	const arr = toUint8Array(bytes);
+	const bridge = getBridge();
+	if (typeof bridge.invokeBinary === "function" && !options?.signal && !options?.timeoutMs) {
+		return (await bridge.invokeBinary(command, arr, mimeType, options)) as T;
+	}
+	if (typeof bridge.invokeBinary === "function") {
+		return await new Promise<T>((resolve, reject) => {
+			let settled = false;
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const requestId = options?.requestId ?? makeId("binreq");
+			const cleanup = () => {
+				if (timer !== undefined) clearTimeout(timer);
+				if (options?.signal && onAbort) {
+					options.signal.removeEventListener("abort", onAbort);
+				}
+			};
+			const onAbort = options?.signal
+				? () => {
+						if (settled) return;
+						settled = true;
+						cleanup();
+						bestEffortCancel(bridge, requestId);
+						reject(new VulpiError("aborted", `invokeBinary("${command}"): request aborted`));
+					}
+				: undefined;
+			if (options?.signal && onAbort) {
+				options.signal.addEventListener("abort", onAbort, { once: true });
+			}
+			if (typeof options?.timeoutMs === "number" && options.timeoutMs > 0) {
+				timer = setTimeout(() => {
+					if (settled) return;
+					settled = true;
+					cleanup();
+					bestEffortCancel(bridge, requestId);
+					reject(
+						new VulpiError(
+							"timeout",
+							`invokeBinary("${command}"): timed out after ${options.timeoutMs}ms`,
+						),
+					);
+				}, options.timeoutMs);
+			}
+			Promise.resolve()
+				.then(() => bridge.invokeBinary!(command, arr, mimeType, { ...options, requestId }))
+				.then(
+					(res) => {
+						if (settled) return;
+						settled = true;
+						cleanup();
+						resolve(res as T);
+					},
+					(err) => {
+						if (settled) return;
+						settled = true;
+						cleanup();
+						reject(err);
+					},
+				);
+		});
+	}
+	const envelope = encodeBinaryEnvelope(arr, mimeType);
+	return invoke<T>(command, JSON.stringify(envelope), options);
+}
+
+export function listen<TPayload = unknown>(
+	event: string,
+	handler: VulpiHandler<TPayload>,
+): Unsubscribe {
+	if (typeof event !== "string" || event.length === 0) {
+		throw new VulpiError("invalid_argument", "listen: event must be a non-empty string");
+	}
+	if (typeof handler !== "function") {
+		throw new VulpiError("invalid_argument", "listen: handler must be a function");
+	}
+	const bridge = getBridge();
+	const subscribe = bridge.listen ?? bridge.on;
+	if (typeof subscribe !== "function") {
+		throw new VulpiError(
+			"bridge_unavailable",
+			"Vulpi bridge unavailable: bridge does not implement listen(event, handler)",
+		);
+	}
+	let cleanup: Unsubscribe | undefined;
+	let cancelled = false;
+	const guarded = (payload: unknown) => {
+		if (cancelled) return;
+		(handler as VulpiHandler)(payload);
+	};
+	const result = subscribe.call(bridge, event, guarded);
+	if (result instanceof Promise) {
+		result.then(
+			(fn) => {
+				if (cancelled) fn();
+				else cleanup = fn;
+			},
+			() => undefined,
+		);
+	} else {
+		cleanup = result;
+	}
+	let active = true;
+	return () => {
+		if (!active) return;
+		active = false;
+		cancelled = true;
+		cleanup?.();
+	};
+}
+
+export async function emit(event: string, payload?: unknown): Promise<void> {
+	if (typeof event !== "string" || event.length === 0) {
+		throw new VulpiError("invalid_argument", "emit: event must be a non-empty string");
+	}
+	const bridge = getBridge();
+	if (typeof bridge.emit !== "function") {
+		throw new VulpiError(
+			"bridge_unavailable",
+			"Vulpi bridge unavailable: bridge does not implement emit(event, payload)",
+		);
+	}
+	await bridge.emit(event, payload);
+}
+
+export const DEFAULT_CHANNEL_WINDOW = 64;
+
+export type ChannelEventKind = "data" | "end" | "error" | "ack";
+
+export interface ChannelFrame<TPayload = unknown> {
+	channel_id: string;
+	event: string;
+	kind: ChannelEventKind;
+	seq: number;
+	payload: TPayload;
+	credits?: number;
+}
+
+export interface ChannelOptions<TPayload = unknown> {
+	/** Enable `channel:<id>:{data,end,error}` stream protocol mode. */
+	stream?: boolean;
+	/** Initial backpressure credit window size (default 64). */
+	windowSize?: number;
+	/** Automatically send credit acks after consuming frames. */
+	autoAck?: boolean;
+	/** Cancel stream and close channel when aborted. */
+	signal?: AbortSignal;
+	onData?: (payload: TPayload, frame?: ChannelFrame<TPayload>) => void;
+	onEnd?: () => void;
+	onError?: (err: Error) => void;
+}
+
+function unwrapChannelPayload<TPayload>(raw: unknown): {
+	payload: TPayload;
+	frame?: ChannelFrame<TPayload>;
+} {
+	if (
+		raw !== null &&
+		typeof raw === "object" &&
+		"channel_id" in raw &&
+		"kind" in raw &&
+		"payload" in raw
+	) {
+		const frame = raw as ChannelFrame<TPayload>;
+		return { payload: frame.payload, frame };
+	}
+	return { payload: raw as TPayload };
+}
+
+/**
+ * Streaming channel over the Vulpi bridge.
+ *
+ * - Default mode (`new Channel(event)`): backward-compatible event subscription
+ *   with `onmessage` and idempotent `close()`.
+ * - Stream mode (`createStreamChannel(id, opts)` or `new Channel(id, { stream: true, ... })`):
+ *   subscribes to `channel:<id>:{data,end,error}`, tracks credit window + `ack()`,
+ *   supports `AbortSignal` cancellation (`ipc.cancel`), and async iteration.
+ */
+export class Channel<TPayload = unknown> {
+	onmessage: VulpiHandler<TPayload> | null = null;
+	onend: (() => void) | null = null;
+	onerror: ((error: Error) => void) | null = null;
+
+	readonly event: string;
+	readonly id: string;
+	readonly streamMode: boolean;
+	readonly windowSize: number;
+
+	#unsubscribes: Unsubscribe[] = [];
+	#closed = false;
+	#aborted = false;
+	#credits: number;
+	#unacked = 0;
+	#autoAck: boolean;
+	#signal?: AbortSignal;
+	#abortListener?: () => void;
+	#queue: TPayload[] = [];
+	#waiters: Array<{
+		resolve: (res: IteratorResult<TPayload>) => void;
+		reject: (err: unknown) => void;
+	}> = [];
+	#terminalError: Error | null = null;
+
+	constructor(eventOrId: string, options: ChannelOptions<TPayload> = {}) {
+		if (typeof eventOrId !== "string" || eventOrId.length === 0) {
+			throw new VulpiError("invalid_argument", "Channel: event must be a non-empty string");
+		}
+		this.event = eventOrId;
+		this.id = eventOrId;
+		this.streamMode = Boolean(
+			options.stream ||
+				options.onData ||
+				options.onEnd ||
+				options.onError ||
+				options.windowSize !== undefined ||
+				options.autoAck !== undefined,
+		);
+		this.windowSize =
+			typeof options.windowSize === "number" && options.windowSize > 0
+				? options.windowSize
+				: DEFAULT_CHANNEL_WINDOW;
+		this.#credits = this.windowSize;
+		this.#autoAck = options.autoAck ?? false;
+		if (options.onData) {
+			const cb = options.onData;
+			this.onmessage = (payload) => cb(payload);
+		}
+		if (options.onEnd) this.onend = options.onEnd;
+		if (options.onError) this.onerror = options.onError;
+
+		if (options.signal?.aborted) {
+			this.#aborted = true;
+			this.#closed = true;
+			this.#terminalError = new VulpiError("aborted", `Channel("${eventOrId}"): aborted`);
+			return;
+		}
+
+		if (this.streamMode) {
+			this.#unsubscribes.push(
+				listen<unknown>(`channel:${this.id}:data`, (raw) => {
+					if (this.#closed) return;
+					const { payload, frame } = unwrapChannelPayload<TPayload>(raw);
+					this.#credits = Math.max(0, this.#credits - 1);
+					this.#unacked += 1;
+					if (options.onData) {
+						options.onData(payload, frame);
+					} else {
+						this.onmessage?.(payload);
+					}
+					this.#pushAsyncValue(payload);
+					if (this.#autoAck && this.#unacked >= Math.max(1, Math.floor(this.windowSize / 2))) {
+						void this.ack(this.#unacked).catch(() => undefined);
+					}
+				}),
+			);
+			this.#unsubscribes.push(
+				listen<unknown>(`channel:${this.id}:end`, () => {
+					if (this.#closed) return;
+					this.#finish(null);
+				}),
+			);
+			this.#unsubscribes.push(
+				listen<unknown>(`channel:${this.id}:error`, (raw) => {
+					if (this.#closed) return;
+					const { payload } = unwrapChannelPayload<unknown>(raw);
+					const msg =
+						typeof payload === "string"
+							? payload
+							: payload instanceof Error
+								? payload.message
+								: JSON.stringify(payload);
+					const err = new VulpiError("channel_error", msg || "Channel error");
+					this.#finish(err);
+				}),
+			);
+		} else {
+			this.#unsubscribes.push(
+				listen<TPayload>(eventOrId, (payload) => {
+					if (this.#closed) return;
+					this.onmessage?.(payload);
+					this.#pushAsyncValue(payload);
+				}),
+			);
+		}
+
+		if (options.signal) {
+			this.#signal = options.signal;
+			this.#abortListener = () => {
+				this.#aborted = true;
+				const err = new VulpiError("aborted", `Channel("${this.id}"): aborted`, {
+					cause: options.signal?.reason,
+				});
+				if (isBridgeAvailable()) {
+					bestEffortCancel(getBridge(), this.id);
+				}
+				this.#finish(err);
+			};
+			options.signal.addEventListener("abort", this.#abortListener, { once: true });
+		}
+	}
+
+	get closed(): boolean {
+		return this.#closed;
+	}
+
+	get aborted(): boolean {
+		return this.#aborted;
+	}
+
+	get availableCredits(): number {
+		return this.#credits;
+	}
+
+	#pushAsyncValue(payload: TPayload): void {
+		const waiter = this.#waiters.shift();
+		if (waiter) {
+			waiter.resolve({ value: payload, done: false });
+		} else {
+			this.#queue.push(payload);
+		}
+	}
+
+	#finish(err: Error | null): void {
+		if (this.#closed) return;
+		this.#closed = true;
+		this.#terminalError = err;
+		this.#cleanupSubscriptions();
+		if (err) {
+			this.onerror?.(err);
+			while (this.#waiters.length > 0) {
+				const waiter = this.#waiters.shift()!;
+				waiter.reject(err);
+			}
+		} else {
+			this.onend?.();
+			while (this.#waiters.length > 0) {
+				const waiter = this.#waiters.shift()!;
+				waiter.resolve({ value: undefined as unknown as TPayload, done: true });
+			}
+		}
+	}
+
+	#cleanupSubscriptions(): void {
+		while (this.#unsubscribes.length > 0) {
+			const unsub = this.#unsubscribes.pop()!;
+			unsub();
+		}
+		if (this.#signal && this.#abortListener) {
+			this.#signal.removeEventListener("abort", this.#abortListener);
+			this.#abortListener = undefined;
+		}
+	}
+
+	async ack(credits = this.#unacked || 1): Promise<void> {
+		if (this.#closed) {
+			throw new VulpiError("channel_closed", `Channel("${this.id}") is closed`);
+		}
+		if (typeof credits !== "number" || !Number.isInteger(credits) || credits <= 0) {
+			throw new VulpiError("invalid_argument", "Channel.ack: credits must be a positive integer");
+		}
+		this.#credits = Math.min(this.windowSize, this.#credits + credits);
+		this.#unacked = Math.max(0, this.#unacked - credits);
+		const bridge = getBridge();
+		const frame = {
+			channel_id: this.id,
+			event: `channel:${this.id}:ack`,
+			kind: "ack",
+			credits,
+		};
+		if (typeof bridge.emit === "function") {
+			await bridge.emit(frame.event, frame);
+		} else {
+			await bridge.invoke("ipc.channel_ack", JSON.stringify(frame));
+		}
+	}
+
+	close(): void {
+		if (this.#closed) return;
+		this.#closed = true;
+		this.#cleanupSubscriptions();
+		while (this.#waiters.length > 0) {
+			const waiter = this.#waiters.shift()!;
+			waiter.resolve({ value: undefined as unknown as TPayload, done: true });
+		}
+	}
+
+	async *[Symbol.asyncIterator](): AsyncGenerator<TPayload, void, undefined> {
+		try {
+			while (true) {
+				if (this.#queue.length > 0) {
+					yield this.#queue.shift()!;
+					continue;
+				}
+				if (this.#terminalError) {
+					throw this.#terminalError;
+				}
+				if (this.#closed) {
+					return;
+				}
+				const next = await new Promise<IteratorResult<TPayload>>((resolve, reject) => {
+					this.#waiters.push({ resolve, reject });
+				});
+				if (next.done) return;
+				yield next.value;
+			}
+		} finally {
+			this.close();
+		}
+	}
+}
+
+export function createChannel<TPayload = unknown>(
+	eventOrId: string,
+	options?: ChannelOptions<TPayload>,
+): Channel<TPayload> {
+	return new Channel<TPayload>(eventOrId, options);
+}
+
+export function createStreamChannel<TPayload = unknown>(
+	id: string,
+	options: Omit<ChannelOptions<TPayload>, "stream"> = {},
+): Channel<TPayload> {
+	return new Channel<TPayload>(id, { ...options, stream: true });
+}
+
+export interface WindowSize {
+	width: number;
+	height: number;
+}
+
+export interface WindowHandle {
+	readonly label: string;
+	setTitle(title: string): Promise<void>;
+	show(): Promise<void>;
+	hide(): Promise<void>;
+	close(): Promise<void>;
+	minimize(): Promise<void>;
+	maximize(): Promise<void>;
+	restore(): Promise<void>;
+	focus(): Promise<void>;
+	resize(width: number, height: number): Promise<void>;
+	setFullscreen(enabled: boolean): Promise<void>;
+	setAlwaysOnTop(enabled: boolean): Promise<void>;
+	navigate(url: string): Promise<void>;
+	emit(event: string, payload?: unknown): Promise<void>;
+}
+
+export function getCurrentWindow(label = "main"): WindowHandle {
+	if (typeof label !== "string" || label.length === 0) {
+		throw new VulpiError("invalid_argument", "getCurrentWindow: label must be a non-empty string");
+	}
+	return {
+		label,
+		async setTitle(title: string) {
+			if (typeof title !== "string" || title.length === 0) {
+				throw new VulpiError("invalid_argument", "window.setTitle: title must be non-empty");
+			}
+			await invoke("window.set_title", JSON.stringify({ window: label, title }));
+		},
+		async show() {
+			await invoke("window.show", JSON.stringify({ window: label }));
+		},
+		async hide() {
+			await invoke("window.hide", JSON.stringify({ window: label }));
+		},
+		async close() {
+			await invoke("window.close", JSON.stringify({ window: label }));
+		},
+		async minimize() {
+			await invoke("window.minimize", JSON.stringify({ window: label }));
+		},
+		async maximize() {
+			await invoke("window.maximize", JSON.stringify({ window: label }));
+		},
+		async restore() {
+			await invoke("window.restore", JSON.stringify({ window: label }));
+		},
+		async focus() {
+			await invoke("window.focus", JSON.stringify({ window: label }));
+		},
+		async resize(width: number, height: number) {
+			if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) {
+				throw new VulpiError(
+					"invalid_argument",
+					"window.resize: width and height must be positive numbers",
+				);
+			}
+			await invoke("window.resize", JSON.stringify({ window: label, width, height }));
+		},
+		async setFullscreen(enabled: boolean) {
+			await invoke("window.set_fullscreen", JSON.stringify({ window: label, enabled: Boolean(enabled) }));
+		},
+		async setAlwaysOnTop(enabled: boolean) {
+			await invoke(
+				"window.set_always_on_top",
+				JSON.stringify({ window: label, enabled: Boolean(enabled) }),
+			);
+		},
+		async navigate(url: string) {
+			if (typeof url !== "string" || url.length === 0) {
+				throw new VulpiError("invalid_argument", "window.navigate: url must be non-empty");
+			}
+			await invoke("window.navigate", JSON.stringify({ window: label, url }));
+		},
+		async emit(event: string, payload?: unknown) {
+			await emit(event, payload);
+		},
+	};
+}
+
+export interface AppInfo {
+	name: string;
+	version: string;
+	platform?: string;
+	arch?: string;
+	webview_engine?: string;
+}
+
+export interface CapabilityDescriptor {
+	window: string;
+	command: string;
+	scopes?: string[];
+	expires?: number;
+}
+
+export interface CapabilityDiscovery {
+	policy: "deny-by-default";
+	allow: CapabilityDescriptor[];
+	deny: CapabilityDescriptor[];
+}
+
+export interface RendererCapabilities {
+	kind: "system_webview" | "cef" | "mock" | string;
+	engine_name: string;
+	engine_version: string;
+	supports_custom_protocol: boolean;
+	supports_per_frame_origin: boolean;
+	supports_devtools: boolean;
+	available: boolean;
+}
+
+function parseJsonResponse<T>(raw: unknown, caller: string): T {
+	let parsed: unknown = raw;
+	if (typeof raw === "string") {
+		try {
+			parsed = JSON.parse(raw);
+		} catch (cause) {
+			throw new VulpiError("invalid_response", `${caller}: bridge returned invalid JSON`, { cause });
+		}
+	}
+	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+		throw new VulpiError("invalid_response", `${caller}: bridge returned a non-object result`, {
+			cause: raw,
+		});
+	}
+	return parsed as T;
+}
+
+export async function discoverCapabilities(): Promise<CapabilityDiscovery> {
+	const raw = await invoke<unknown>("app.capabilities");
+	const parsed = parseJsonResponse<Partial<CapabilityDiscovery>>(raw, "app.capabilities");
+	return {
+		policy: "deny-by-default",
+		allow: Array.isArray(parsed.allow) ? parsed.allow : [],
+		deny: Array.isArray(parsed.deny) ? parsed.deny : [],
+	};
+}
+
+export async function hasCapability(command: string, windowLabel = "main"): Promise<boolean> {
+	if (typeof command !== "string" || command.length === 0) {
+		throw new VulpiError("invalid_argument", "hasCapability: command must be non-empty");
+	}
+	const caps = await discoverCapabilities();
+	const nowSec = Math.floor(Date.now() / 1000);
+	const matches = (entry: CapabilityDescriptor) =>
+		(!entry.expires || nowSec < entry.expires) &&
+		(entry.window === "*" || entry.window === windowLabel) &&
+		(entry.command === "*" || entry.command === command);
+	if (caps.deny.some(matches)) return false;
+	return caps.allow.some(matches);
+}
+
+export async function getRendererCapabilities(): Promise<RendererCapabilities> {
+	const raw = await invoke<unknown>("app.renderer_capabilities");
+	return parseJsonResponse<RendererCapabilities>(raw, "app.renderer_capabilities");
+}
+
+export const app = {
+	async info(): Promise<AppInfo> {
+		const raw = await invoke<unknown>("app.info");
+		return parseJsonResponse<AppInfo>(raw, "app.info");
+	},
+	capabilities: discoverCapabilities,
+	hasCapability,
+	rendererCapabilities: getRendererCapabilities,
+	getCurrentWindow,
+} as const;
+
+export type AppHandle = typeof app;
+
+/** Compatible invoker interface matching `vulpi/ipc/schema.v` generated code. */
+export interface VulpiInvoker {
+	invoke<T = string>(command: string, payload?: string): Promise<T>;
+}
+
+export function createInvoker(): VulpiInvoker {
+	return {
+		invoke<T = string>(command: string, payload?: string): Promise<T> {
+			return invoke<T>(command, payload);
+		},
+	};
+}
+
+declare global {
+	interface Window {
+		__vulpi__?: VulpiBridge;
+	}
+}

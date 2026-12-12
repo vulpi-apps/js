@@ -1,0 +1,98 @@
+name: Release npm
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Run npm publish with --dry-run (skip live registry upload)
+        type: boolean
+        default: true
+      binaries_artifact_dir:
+        description: Optional directory containing staged native vulpi binaries
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare-and-publish:
+    name: Pack, Attest & Publish @vulpi-apps/*
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js (v4; no cache is enabled)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # zizmor: ignore[cache-poisoning]
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Install dependencies cleanly (--ignore-scripts)
+        run: npm install --ignore-scripts --no-audit --no-fund --prefer-offline
+
+      - name: Build and test workspace
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Stage native CLI binaries if supplied
+        if: inputs.binaries_artifact_dir != ''
+        env:
+          BIN_DIR: ${{ inputs.binaries_artifact_dir }}
+        run: node scripts/stage-cli-binaries.mjs --input-dir "$BIN_DIR" --strict-all
+
+      - name: Verify tarballs & clean-env installs
+        run: node scripts/verify-tarballs.mjs --managers npm,yarn --require-all
+
+      - name: Pack release tarballs and generate CycloneDX SBOM
+        run: |
+          mkdir -p release-tarballs
+          for dir in packages/*; do
+            if [ -f "$dir/package.json" ]; then
+              npm pack --pack-destination release-tarballs "./$dir"
+            fi
+          done
+          node scripts/generate-sbom.mjs --tarballs-dir release-tarballs --output release-tarballs/sbom.cdx.json
+          node scripts/generate-sbom.mjs --verify release-tarballs/sbom.cdx.json
+
+      - name: Attest build provenance for tarballs and SBOM
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: release-tarballs/*
+
+      - name: Upload release tarballs & SBOM artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: npm-release-tarballs
+          path: release-tarballs/
+
+      - name: Publish packages with OIDC provenance
+        env:
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          publish_flags=(--access public)
+          if [ "$DRY_RUN" = "true" ] || [ "$IS_TAG" != "true" ]; then
+            publish_flags+=(--dry-run)
+          else
+            publish_flags+=(--provenance)
+          fi
+          for tgz in release-tarballs/*.tgz; do
+            echo "Publishing $tgz (${publish_flags[*]})"
+            npm publish "$tgz" "${publish_flags[@]}"
+          done

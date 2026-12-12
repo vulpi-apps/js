@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src"
+  },
+  "references": [
+    { "path": "../api" },
+    { "path": "../plugin-fs" },
+    { "path": "../plugin-http" },
+    { "path": "../plugin-i18n" },
+    { "path": "../plugin-log" },
+    { "path": "../plugin-os" },
+    { "path": "../plugin-storage" },
+    { "path": "../test" }
+  ],
+  "include": ["src"]
+}

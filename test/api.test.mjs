@@ -1,0 +1,190 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+	app,
+	binaryResourceUrl,
+	cancel,
+	chunkBinaryPayload,
+	createInvoker,
+	createStreamChannel,
+	decodeBinaryEnvelope,
+	discoverCapabilities,
+	encodeBinaryEnvelope,
+	getCurrentWindow,
+	getRendererCapabilities,
+	hasCapability,
+	invoke,
+	invokeBinary,
+	VulpiError,
+} from "@vulpi-apps/api";
+import { createMockBridge } from "@vulpi-apps/test";
+
+test("invoke supports AbortSignal and timeoutMs with ipc.cancel", async () => {
+	const mock = createMockBridge({
+		slow: () => new Promise((resolve) => setTimeout(() => resolve("late"), 500)),
+	});
+	const uninstall = mock.install();
+	try {
+		const ac = new AbortController();
+		const p = invoke("slow", "x", { signal: ac.signal, requestId: "req-abort-1" });
+		ac.abort("user cancelled");
+		await assert.rejects(p, (e) => e instanceof VulpiError && e.code === "aborted");
+		assert.ok(mock.cancelledIds.includes("req-abort-1"));
+
+		await assert.rejects(
+			invoke("slow", "x", { timeoutMs: 20, requestId: "req-timeout-1" }),
+			(e) => e instanceof VulpiError && e.code === "timeout",
+		);
+		assert.ok(mock.cancelledIds.includes("req-timeout-1"));
+
+		assert.equal(await cancel("req-manual"), true);
+		assert.ok(mock.cancelledIds.includes("req-manual"));
+	} finally {
+		uninstall();
+	}
+});
+
+test("binary IPC envelope, chunking, binaryResourceUrl, and invokeBinary", async () => {
+	const raw = new Uint8Array([0, 1, 2, 250, 255]);
+	const env = encodeBinaryEnvelope(raw, "application/octet-stream", "bin-1");
+	assert.equal(env.total_bytes, 5);
+	const decoded = decodeBinaryEnvelope(JSON.stringify(env));
+	assert.equal(decoded.id, "bin-1");
+	assert.deepEqual(decoded.data, raw);
+
+	const chunks = chunkBinaryPayload(raw, { id: "bin-1", chunkSize: 2 });
+	assert.equal(chunks.length, 3);
+	assert.equal(chunks[0].index, 0);
+	assert.equal(chunks[2].is_last, true);
+
+	assert.equal(binaryResourceUrl("abc-123"), "vulpi://ipc-bin/abc-123");
+	assert.throws(() => binaryResourceUrl("../escape"), (e) => e instanceof VulpiError);
+
+	const mock = createMockBridge({
+		"upload.bin": (envJson) => {
+			const got = decodeBinaryEnvelope(String(envJson));
+			return got.data.length;
+		},
+	});
+	const uninstall = mock.install();
+	try {
+		assert.equal(await invokeBinary("upload.bin", raw, "application/octet-stream"), 5);
+	} finally {
+		uninstall();
+	}
+});
+
+test("streaming Channel handles channel:<id>:{data,end,error}, credit acks, AbortSignal, and async iteration", async () => {
+	const mock = createMockBridge();
+	const uninstall = mock.install();
+	try {
+		const received = [];
+		let ended = false;
+		const ch = createStreamChannel("stream-1", {
+			windowSize: 4,
+			autoAck: true,
+			onData: (payload) => received.push(payload),
+			onEnd: () => {
+				ended = true;
+			},
+		});
+
+		await mock.emit("channel:stream-1:data", {
+			channel_id: "stream-1",
+			event: "channel:stream-1:data",
+			kind: "data",
+			seq: 1,
+			payload: "chunk-1",
+		});
+		await mock.emit("channel:stream-1:data", {
+			channel_id: "stream-1",
+			event: "channel:stream-1:data",
+			kind: "data",
+			seq: 2,
+			payload: "chunk-2",
+		});
+		assert.deepEqual(received, ["chunk-1", "chunk-2"]);
+		// autoAck triggered at half window (2) -> replenished back to 4
+		assert.equal(ch.availableCredits, 4);
+		assert.ok(mock.calls.some((c) => c.type === "emit" && c.event === "channel:stream-1:ack"));
+
+		await mock.emit("channel:stream-1:end", {});
+		assert.equal(ended, true);
+		assert.equal(ch.closed, true);
+
+		// Async iteration + AbortSignal cancellation
+		const ac = new AbortController();
+		const iterCh = createStreamChannel("stream-2", { signal: ac.signal });
+		const collected = [];
+		const consumer = (async () => {
+			for await (const val of iterCh) {
+				collected.push(val);
+			}
+		})();
+		await mock.emit("channel:stream-2:data", "a");
+		await mock.emit("channel:stream-2:data", "b");
+		await mock.emit("channel:stream-2:end", {});
+		await consumer;
+		assert.deepEqual(collected, ["a", "b"]);
+
+		const ac2 = new AbortController();
+		let gotErr = null;
+		const errCh = createStreamChannel("stream-3", {
+			signal: ac2.signal,
+			onError: (e) => {
+				gotErr = e;
+			},
+		});
+		ac2.abort();
+		assert.equal(errCh.aborted, true);
+		assert.equal(errCh.closed, true);
+		assert.ok(gotErr instanceof VulpiError && gotErr.code === "aborted");
+		assert.ok(mock.cancelledIds.includes("stream-3"));
+	} finally {
+		uninstall();
+	}
+});
+
+test("Window, App, capability discovery, renderer capabilities, and createInvoker", async () => {
+	const mock = createMockBridge({
+		"window.set_title": () => "ok",
+		"window.resize": () => "ok",
+		"app.info": () => JSON.stringify({ name: "notes", version: "0.14.0", platform: "linux" }),
+		"app.capabilities": () =>
+			JSON.stringify({
+				policy: "deny-by-default",
+				allow: [{ window: "main", command: "fs.read", scopes: ["vulpi://app"] }],
+				deny: [{ window: "main", command: "fs.write", scopes: ["*"] }],
+			}),
+		"app.renderer_capabilities": () =>
+			JSON.stringify({
+				kind: "system_webview",
+				engine_name: "WebKitGTK",
+				engine_version: "4.1",
+				supports_custom_protocol: true,
+				supports_per_frame_origin: true,
+				supports_devtools: true,
+				available: true,
+			}),
+		"echo.typed": (p) => `typed:${p}`,
+	});
+	const uninstall = mock.install();
+	try {
+		const win = getCurrentWindow("main");
+		await win.setTitle("Hello");
+		await win.resize(1024, 768);
+		await assert.rejects(win.resize(-1, 100), (e) => e instanceof VulpiError && e.code === "invalid_argument");
+
+		assert.equal((await app.info()).name, "notes");
+		const caps = await discoverCapabilities();
+		assert.equal(caps.policy, "deny-by-default");
+		assert.equal(await hasCapability("fs.read", "main"), true);
+		assert.equal(await hasCapability("fs.write", "main"), false);
+		assert.equal((await getRendererCapabilities()).engine_name, "WebKitGTK");
+
+		const invoker = createInvoker();
+		assert.equal(await invoker.invoke("echo.typed", "ok"), "typed:ok");
+	} finally {
+		uninstall();
+	}
+});
