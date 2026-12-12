@@ -39,11 +39,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Node.js (v4; no cache is enabled)
+      - name: Setup Node.js (v4; Node 24 ships npm >= 11.5.1 for OIDC Trusted Publishing; no cache is enabled)
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # zizmor: ignore[cache-poisoning]
         with:
-          node-version: "22"
-          registry-url: "https://registry.npmjs.org"
+          node-version: "24"
 
       - name: Install dependencies cleanly (--ignore-scripts)
         run: npm install --ignore-scripts --no-audit --no-fund --prefer-offline
@@ -90,19 +89,48 @@ jobs:
           name: npm-release-tarballs
           path: release-tarballs/
 
-      - name: Publish packages with OIDC provenance
+      - name: Publish packages with OIDC Trusted Publishing and provenance
         env:
           IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
           DRY_RUN: ${{ inputs.dry_run }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          echo "npm version: $(npm --version)"
           publish_flags=(--access public)
           if [ "$DRY_RUN" = "true" ] || [ "$IS_TAG" != "true" ]; then
             publish_flags+=(--dry-run)
           else
             publish_flags+=(--provenance)
           fi
-          for tgz in release-tarballs/*.tgz; do
+          ver="$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")"
+          ordered=(
+            "vulpi-apps-cli-linux-x64-${ver}.tgz"
+            "vulpi-apps-cli-linux-arm64-${ver}.tgz"
+            "vulpi-apps-cli-linux-x64-musl-${ver}.tgz"
+            "vulpi-apps-cli-linux-arm64-musl-${ver}.tgz"
+            "vulpi-apps-cli-darwin-x64-${ver}.tgz"
+            "vulpi-apps-cli-darwin-arm64-${ver}.tgz"
+            "vulpi-apps-cli-win32-x64-${ver}.tgz"
+            "vulpi-apps-api-${ver}.tgz"
+            "vulpi-apps-vite-plugin-${ver}.tgz"
+            "vulpi-apps-cli-${ver}.tgz"
+            "vulpi-apps-plugin-sdk-${ver}.tgz"
+            "vulpi-apps-test-${ver}.tgz"
+            "vulpi-apps-automation-${ver}.tgz"
+            "vulpi-apps-plugin-fs-${ver}.tgz"
+            "vulpi-apps-plugin-storage-${ver}.tgz"
+            "vulpi-apps-plugin-http-${ver}.tgz"
+            "vulpi-apps-plugin-log-${ver}.tgz"
+            "vulpi-apps-plugin-os-${ver}.tgz"
+            "vulpi-apps-plugin-i18n-${ver}.tgz"
+            "vulpi-apps-plugin-localhost-${ver}.tgz"
+            "vulpi-apps-plugin-oauth-${ver}.tgz"
+            "vulpi-apps-plugin-power-${ver}.tgz"
+            "vulpi-apps-plugin-connectivity-${ver}.tgz"
+            "vulpi-apps-plugin-printing-${ver}.tgz"
+            "vulpi-apps-sdk-${ver}.tgz"
+          )
+          for name in "${ordered[@]}"; do
+            tgz="release-tarballs/${name}"
             echo "Publishing $tgz (${publish_flags[*]})"
             npm publish "$tgz" "${publish_flags[@]}"
           done
