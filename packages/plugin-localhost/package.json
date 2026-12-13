@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/plugin-localhost",
-  "version": "0.16.4",
+  "version": "0.16.5",
   "description": "Explicitly scoped local asset/loopback server helper IPC client for Vulpi applications",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,7 +18,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@vulpi-apps/api": "0.16.4"
+    "@vulpi-apps/api": "0.16.5"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
