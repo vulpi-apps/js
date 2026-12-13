@@ -210,9 +210,69 @@ function extractArchive(archivePath, extractDir) {
 	throw new Error(`Unsupported archive extension: ${archivePath}`);
 }
 
-export async function stageFromRelease(tag, options = {}) {
+function readCliPackageVersion(packagesRoot = path.join(root, "packages")) {
+	const cliPkgPath = path.join(packagesRoot, "cli", "package.json");
+	if (!fs.existsSync(cliPkgPath)) return "";
+	const parsed = JSON.parse(fs.readFileSync(cliPkgPath, "utf8"));
+	return typeof parsed.version === "string" ? parsed.version.trim() : "";
+}
+
+export async function resolveReleaseTag(tagOrMode, options = {}) {
+	if (!tagOrMode) {
+		throw new Error("Release tag must be non-empty");
+	}
+	if (tagOrMode !== "auto" && tagOrMode !== "latest") {
+		return tagOrMode;
+	}
 	const repo = options.repo ?? "vulpi-apps/vulpi";
 	const token = options.token ?? process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? "";
+	const fetchImpl = options.fetchImpl ?? fetch;
+	const headers = {
+		"User-Agent": "vulpi-apps-js-staging",
+		Accept: "application/vnd.github+json",
+	};
+	if (token) {
+		headers.Authorization = `Bearer ${token}`;
+	}
+
+	if (tagOrMode === "auto") {
+		const candidates = [];
+		const preferred = options.preferredTag?.trim();
+		if (preferred && /^v\d+\.\d+\.\d+/.test(preferred)) {
+			candidates.push(preferred);
+		}
+		const cliVersion = options.cliVersion ?? readCliPackageVersion(options.packagesRoot);
+		if (cliVersion) {
+			const cliTag = `v${cliVersion.replace(/^v/, "")}`;
+			if (!candidates.includes(cliTag)) {
+				candidates.push(cliTag);
+			}
+		}
+		for (const candidate of candidates) {
+			const tagUrl = `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(candidate)}`;
+			const res = await fetchImpl(tagUrl, { headers, redirect: "follow" });
+			if (res.ok) {
+				return candidate;
+			}
+		}
+	}
+
+	const latestUrl = `https://api.github.com/repos/${repo}/releases/latest`;
+	const res = await fetchImpl(latestUrl, { headers, redirect: "follow" });
+	if (!res.ok) {
+		throw new Error(`HTTP ${res.status} resolving latest release from ${latestUrl}`);
+	}
+	const payload = await res.json();
+	if (!payload || typeof payload.tag_name !== "string" || payload.tag_name.length === 0) {
+		throw new Error(`Missing tag_name in latest release response from ${latestUrl}`);
+	}
+	return payload.tag_name;
+}
+
+export async function stageFromRelease(tagOrMode, options = {}) {
+	const repo = options.repo ?? "vulpi-apps/vulpi";
+	const token = options.token ?? process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? "";
+	const tag = await resolveReleaseTag(tagOrMode, { ...options, repo, token });
 	const baseUrl = `https://github.com/${repo}/releases/download/${tag}`;
 	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vulpi-release-stage-"));
 	try {
@@ -269,6 +329,7 @@ function parseArgs(argv) {
 		binary: null,
 		sha256: null,
 		fromRelease: null,
+		preferredTag: null,
 		repo: "vulpi-apps/vulpi",
 		strictAll: false,
 		reset: false,
@@ -280,6 +341,7 @@ function parseArgs(argv) {
 		else if (arg === "--binary") parsed.binary = argv[++i];
 		else if (arg === "--sha256") parsed.sha256 = argv[++i];
 		else if (arg === "--from-release") parsed.fromRelease = argv[++i];
+		else if (arg === "--preferred-tag") parsed.preferredTag = argv[++i];
 		else if (arg === "--repo") parsed.repo = argv[++i];
 		else if (arg === "--strict-all") parsed.strictAll = true;
 		else if (arg === "--reset") parsed.reset = true;
@@ -299,6 +361,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
 	if (args.fromRelease) {
 		results = await stageFromRelease(args.fromRelease, {
 			repo: args.repo,
+			preferredTag: args.preferredTag,
 			strictAll: args.strictAll,
 		});
 	} else if (args.target && args.binary) {

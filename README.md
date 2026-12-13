@@ -1,8 +1,11 @@
 # @vulpi-apps/* — Vulpi JavaScript & TypeScript Ecosystem
 
+[![npm version](https://img.shields.io/npm/v/@vulpi-apps/cli)](https://www.npmjs.com/package/@vulpi-apps/cli)
+[![Vulpi release](https://img.shields.io/github/v/release/vulpi-apps/vulpi)](https://github.com/vulpi-apps/vulpi/releases/latest)
+
 Monorepo (npm workspaces) providing the zero-postinstall CLI npm wrapper, canonical TypeScript runtime SDK, Vite plugin, test utilities, plugin SDK, E2E automation driver, and non-reserved official plugin clients for [Vulpi](https://github.com/vulpi-apps/vulpi).
 
-> **Pre-release status:** Packages are aligned at `0.16.4` and verified via `npm pack` + clean-env `--ignore-scripts` installs across `npm`, `pnpm`, `yarn`, and `bun` on Linux, macOS, and Windows CI. Platform CLI packages (`@vulpi-apps/cli-*`) carry unstaged placeholders until release CI builds and injects the signed native `vulpi` binaries via `scripts/stage-cli-binaries.mjs`.
+> **Distribution model:** All workspace packages share a single synchronized SemVer version (`package.json` + `scripts/bump-version.mjs`) and are verified via `npm pack` + clean-env `--ignore-scripts` installs across `npm`, `pnpm`, `yarn`, and `bun` on Linux, macOS, and Windows CI. Platform CLI packages (`@vulpi-apps/cli-*`) carry unstaged placeholders in git until CI or release workflows stage and SHA-256-verify the native `vulpi` binaries via `scripts/stage-cli-binaries.mjs`.
 
 ## Packages
 
@@ -66,6 +69,7 @@ npm run typecheck         # build & typecheck all workspace packages
 npm test                  # unit & integration tests via node --test
 npm run sbom              # generate and verify CycloneDX 1.5 SBOM
 npm run verify:tarballs   # npm pack + clean-env --ignore-scripts verification
+node scripts/bump-version.mjs --check   # verify all 32 packages & lockfile align
 ```
 
 ## Quick Start (`@vulpi-apps/api`)

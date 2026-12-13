@@ -4,7 +4,10 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 
-export const CLI_VERSION = "0.16.4";
+const cliPackageJson = JSON.parse(
+	fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+);
+export const CLI_VERSION = String(cliPackageJson.version);
 
 export const TARGET_MAP = Object.freeze({
 	"linux:x64:glibc": {

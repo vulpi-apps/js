@@ -325,9 +325,11 @@ async function verifyManagerCleanEnv(manager, registryUrl, packed, tmpRoot, opti
 	// Verify platform-appropriate optional dependency was selected (resolving through npm/pnpm/yarn/bun store layout)
 	const hostSlug = hostCliTargetSlug();
 	let optPkgDir = null;
+	let cliPkgVersion = "";
 	if (["linux-x64", "linux-arm64", "linux-x64-musl", "linux-arm64-musl", "darwin-x64", "darwin-arm64", "win32-x64"].includes(hostSlug)) {
 		const appRequire = createRequire(path.join(appDir, "package.json"));
 		const cliPkgJsonPath = appRequire.resolve("@vulpi-apps/cli/package.json");
+		cliPkgVersion = String(JSON.parse(fs.readFileSync(cliPkgJsonPath, "utf8")).version ?? "");
 		const cliRequire = createRequire(cliPkgJsonPath);
 		const optPkgJsonPath = cliRequire.resolve(`@vulpi-apps/cli-${hostSlug}/package.json`);
 		assert.ok(
@@ -491,7 +493,7 @@ try {
 
 	if (isHostStaged) {
 		const stagedMeta = JSON.parse(fs.readFileSync(path.join(optPkgDir, "bin", "STAGED.json"), "utf8"));
-		const expectedVer = String(stagedMeta.releaseTag || "v0.16.4").replace(/^v/, "");
+		const expectedVer = String(stagedMeta.releaseTag || cliPkgVersion).replace(/^v/, "");
 		const escapedVer = expectedVer.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 		// 1a. Execute REAL staged native vulpi binary directly from installed optionalDependency
