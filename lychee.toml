@@ -1,0 +1,14 @@
+# Link checking rules for vulpi-apps/js documentation and bundled JSON Schemas.
+exclude = [
+  '^https://vulpi\.dev(?:/.*)?$',
+  '^https://vulpi-apps\.github\.io/schemas/.*$',
+  '^https?://(localhost|127\.0\.0\.1)(?::[0-9]+)?(?:/.*)?$',
+]
+
+timeout = 30
+max_retries = 5
+retry_wait_time = 10
+
+[hosts."github.com"]
+concurrency = 1
+request_interval = "1s"
