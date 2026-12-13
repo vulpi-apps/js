@@ -11,9 +11,9 @@ on:
         type: boolean
         default: true
       vulpi_release_tag:
-        description: Vulpi core GitHub release tag to stage native CLI binaries from
+        description: Vulpi core GitHub release tag to stage native CLI binaries from (defaults to matching v* tag or latest vulpi-apps/vulpi release)
         type: string
-        default: "v0.16.4"
+        default: ""
       binaries_artifact_dir:
         description: Optional local directory containing staged native vulpi binaries
         type: string
@@ -55,13 +55,16 @@ jobs:
       - name: Stage native CLI binaries from directory or vulpi GitHub release
         env:
           BIN_DIR: ${{ inputs.binaries_artifact_dir }}
-          REL_TAG: ${{ inputs.vulpi_release_tag || github.ref_name || 'v0.16.4' }}
+          REL_TAG: ${{ inputs.vulpi_release_tag }}
+          REF_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [ -n "$BIN_DIR" ]; then
             node scripts/stage-cli-binaries.mjs --input-dir "$BIN_DIR" --strict-all
-          else
+          elif [ -n "$REL_TAG" ]; then
             node scripts/stage-cli-binaries.mjs --from-release "$REL_TAG" --repo vulpi-apps/vulpi --strict-all
+          else
+            node scripts/stage-cli-binaries.mjs --from-release auto --preferred-tag "$REF_TAG" --repo vulpi-apps/vulpi --strict-all
           fi
 
       - name: Verify tarballs & clean-env installs (with real staged binaries)

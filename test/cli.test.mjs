@@ -14,7 +14,8 @@ import {
 	runCli,
 	signalExitCode,
 } from "@vulpi-apps/cli";
-import { parseSha256Sums, stageBinary } from "../scripts/stage-cli-binaries.mjs";
+import { bumpWorkspaceVersion, normalizeVersion } from "../scripts/bump-version.mjs";
+import { parseSha256Sums, resolveReleaseTag, stageBinary } from "../scripts/stage-cli-binaries.mjs";
 import { SCHEMA_NAMES, syncSchemasFrom, validateBundledSchemas } from "../scripts/sync-schemas.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -39,6 +40,16 @@ test("@vulpi-apps/cli and platform packages have zero lifecycle install scripts"
 test("@vulpi-apps/cli optionalDependencies pin the 7 verified targets to workspace version", () => {
 	const cliPkg = JSON.parse(
 		fs.readFileSync(path.join(ROOT, "packages", "cli", "package.json"), "utf8"),
+	);
+	assert.equal(CLI_VERSION, cliPkg.version);
+	const launcherSrc = fs.readFileSync(
+		path.join(ROOT, "packages", "cli", "src", "launcher.js"),
+		"utf8",
+	);
+	assert.equal(
+		/CLI_VERSION\s*=\s*["']\d+\.\d+\.\d+["']/.test(launcherSrc),
+		false,
+		"launcher.js must read CLI_VERSION dynamically from package.json",
 	);
 	assert.deepEqual(cliPkg.optionalDependencies, {
 		"@vulpi-apps/cli-linux-x64": CLI_VERSION,
@@ -400,4 +411,142 @@ test("@vulpi-apps/cli bundles and exports all 4 Draft 2020-12 JSON Schemas", asy
 		const matched = syncSchemasFrom(siblingVulpi, { checkOnly: true });
 		assert.equal(matched.length, 4);
 	}
+});
+
+test("bump-version.mjs enforces alignment and atomically bumps manifests + lockfile", () => {
+	const checkLive = bumpWorkspaceVersion(null, { rootDir: ROOT, checkOnly: true });
+	assert.equal(checkLive.packagesCount, 32);
+	assert.equal(checkLive.changedFiles.length, 0);
+	assert.equal(normalizeVersion("v1.2.3-rc.1"), "1.2.3-rc.1");
+	assert.throws(() => normalizeVersion("not-a-semver"), /Invalid SemVer/);
+
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vulpi-bump-test-"));
+	try {
+		fs.mkdirSync(path.join(tmpDir, "packages", "api"), { recursive: true });
+		fs.mkdirSync(path.join(tmpDir, "packages", "cli"), { recursive: true });
+		fs.mkdirSync(path.join(tmpDir, "packages", "sdk"), { recursive: true });
+		fs.writeFileSync(
+			path.join(tmpDir, "package.json"),
+			JSON.stringify({ name: "@vulpi-apps/js-monorepo", version: "1.0.0", private: true }, null, 2) + "\n",
+		);
+		fs.writeFileSync(
+			path.join(tmpDir, "packages", "api", "package.json"),
+			JSON.stringify({ name: "@vulpi-apps/api", version: "1.0.0" }, null, 2) + "\n",
+		);
+		fs.writeFileSync(
+			path.join(tmpDir, "packages", "cli", "package.json"),
+			JSON.stringify(
+				{
+					name: "@vulpi-apps/cli",
+					version: "1.0.0",
+					optionalDependencies: { "@vulpi-apps/cli-linux-x64": "1.0.0" },
+				},
+				null,
+				2,
+			) + "\n",
+		);
+		fs.writeFileSync(
+			path.join(tmpDir, "packages", "sdk", "package.json"),
+			JSON.stringify(
+				{
+					name: "@vulpi-apps/sdk",
+					version: "1.0.0",
+					dependencies: { "@vulpi-apps/api": "1.0.0" },
+				},
+				null,
+				2,
+			) + "\n",
+		);
+		fs.writeFileSync(
+			path.join(tmpDir, "package-lock.json"),
+			JSON.stringify(
+				{
+					name: "@vulpi-apps/js-monorepo",
+					version: "1.0.0",
+					packages: {
+						"": { version: "1.0.0" },
+						"packages/api": { version: "1.0.0" },
+						"packages/cli": { version: "1.0.0", optionalDependencies: { "@vulpi-apps/cli-linux-x64": "1.0.0" } },
+						"packages/sdk": { version: "1.0.0", dependencies: { "@vulpi-apps/api": "1.0.0" } },
+					},
+				},
+				null,
+				2,
+			) + "\n",
+		);
+
+		const dry = bumpWorkspaceVersion("1.1.0", { rootDir: tmpDir, dryRun: true });
+		assert.equal(dry.changedFiles.length, 5);
+		assert.equal(JSON.parse(fs.readFileSync(path.join(tmpDir, "package.json"), "utf8")).version, "1.0.0");
+
+		const applied = bumpWorkspaceVersion("v1.1.0", { rootDir: tmpDir });
+		assert.equal(applied.version, "1.1.0");
+		assert.equal(applied.changedFiles.length, 5);
+
+		const aligned = bumpWorkspaceVersion(null, { rootDir: tmpDir, checkOnly: true });
+		assert.equal(aligned.version, "1.1.0");
+		assert.equal(
+			JSON.parse(fs.readFileSync(path.join(tmpDir, "packages", "cli", "package.json"), "utf8"))
+				.optionalDependencies["@vulpi-apps/cli-linux-x64"],
+			"1.1.0",
+		);
+		assert.equal(
+			JSON.parse(fs.readFileSync(path.join(tmpDir, "packages", "sdk", "package.json"), "utf8"))
+				.dependencies["@vulpi-apps/api"],
+			"1.1.0",
+		);
+		assert.equal(
+			JSON.parse(fs.readFileSync(path.join(tmpDir, "package-lock.json"), "utf8"))
+				.packages["packages/sdk"].dependencies["@vulpi-apps/api"],
+			"1.1.0",
+		);
+
+		assert.throws(
+			() => bumpWorkspaceVersion("1.1.1", { rootDir: tmpDir, checkOnly: true }),
+			/Version alignment check failed/,
+		);
+	} finally {
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+});
+
+test("resolveReleaseTag handles exact tags, latest, and auto fallback without hardcoded versions", async () => {
+	assert.equal(await resolveReleaseTag("v1.2.3"), "v1.2.3");
+
+	const latestSeen = [];
+	const latest = await resolveReleaseTag("latest", {
+		repo: "vulpi-apps/vulpi",
+		fetchImpl: async (url) => {
+			latestSeen.push(String(url));
+			return new Response(JSON.stringify({ tag_name: "v9.9.9" }), { status: 200 });
+		},
+	});
+	assert.equal(latest, "v9.9.9");
+	assert.equal(latestSeen[0], "https://api.github.com/repos/vulpi-apps/vulpi/releases/latest");
+
+	const autoExact = await resolveReleaseTag("auto", {
+		repo: "vulpi-apps/vulpi",
+		preferredTag: "v1.0.1",
+		cliVersion: "1.0.0",
+		fetchImpl: async (url) => {
+			const u = String(url);
+			if (u.endsWith("/releases/tags/v1.0.1")) return new Response("{}", { status: 404 });
+			if (u.endsWith("/releases/tags/v1.0.0")) return new Response("{}", { status: 200 });
+			throw new Error(`Unexpected URL ${u}`);
+		},
+	});
+	assert.equal(autoExact, "v1.0.0");
+
+	const autoFallback = await resolveReleaseTag("auto", {
+		repo: "vulpi-apps/vulpi",
+		preferredTag: "v1.0.1",
+		cliVersion: "1.0.1",
+		fetchImpl: async (url) => {
+			const u = String(url);
+			if (u.includes("/releases/tags/")) return new Response("{}", { status: 404 });
+			if (u.endsWith("/releases/latest")) return new Response(JSON.stringify({ tag_name: "v1.0.0" }), { status: 200 });
+			throw new Error(`Unexpected URL ${u}`);
+		},
+	});
+	assert.equal(autoFallback, "v1.0.0");
 });
