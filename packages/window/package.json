@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/window",
-  "version": "0.16.2",
+  "version": "0.16.3",
   "description": "Native window, monitor, fullscreen, and devtools IPC bindings for Vulpi applications",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,7 +18,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@vulpi-apps/api": "0.16.2"
+    "@vulpi-apps/api": "0.16.3"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
