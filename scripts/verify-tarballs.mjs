@@ -491,7 +491,7 @@ try {
 
 	if (isHostStaged) {
 		const stagedMeta = JSON.parse(fs.readFileSync(path.join(optPkgDir, "bin", "STAGED.json"), "utf8"));
-		const expectedVer = String(stagedMeta.releaseTag || "v0.16.0").replace(/^v/, "");
+		const expectedVer = String(stagedMeta.releaseTag || "v0.16.2").replace(/^v/, "");
 		const escapedVer = expectedVer.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 		// 1a. Execute REAL staged native vulpi binary directly from installed optionalDependency
