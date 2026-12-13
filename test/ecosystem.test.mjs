@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { createStreamChannel, VulpiError } from "@vulpi-apps/api";
 import { createAutomationSession, createWebDriverSession } from "@vulpi-apps/automation";
 import { connectivity } from "@vulpi-apps/plugin-connectivity";
-import { fs as pluginFs } from "@vulpi-apps/plugin-fs";
+import { fs as pluginFs, readTextFile, writeTextFile } from "@vulpi-apps/plugin-fs";
 import { cancelHttpStream, downloadFile, http, streamHttp } from "@vulpi-apps/plugin-http";
 import { i18n } from "@vulpi-apps/plugin-i18n";
 import { idle, userIdleMs } from "@vulpi-apps/plugin-idle";
@@ -234,21 +234,45 @@ test("@vulpi-apps/automation runs bridge and WebDriver sessions cleanly", async 
 	assert.equal(clicked, true);
 	await session.close();
 
+	const seenWdRequests = [];
 	const wd = createAutomationSession({
 		mode: "webdriver",
 		endpointUrl: "http://127.0.0.1:4444",
 		fetchImpl: async (url, init) => {
 			const u = String(url);
+			const parsedBody = init?.body ? JSON.parse(String(init.body)) : undefined;
+			seenWdRequests.push({ method: init?.method ?? "GET", url: u, body: parsedBody });
 			if (u.endsWith("/session") && init?.method === "POST") {
 				return new Response(JSON.stringify({ value: { sessionId: "s1" } }), { status: 200 });
 			}
 			if (u.endsWith("/title")) {
 				return new Response(JSON.stringify({ value: "Vulpi E2E" }), { status: 200 });
 			}
+			if (u.endsWith("/execute/async")) {
+				const cmd = parsedBody?.args?.[0];
+				if (cmd === "fail.cmd") {
+					return new Response(
+						JSON.stringify({ value: { ok: false, error: "capability denied" } }),
+						{ status: 200 },
+					);
+				}
+				return new Response(
+					JSON.stringify({ value: { ok: true, value: { cmd, argc: parsedBody?.args?.length } } }),
+					{ status: 200 },
+				);
+			}
 			return new Response(JSON.stringify({ value: null }), { status: 200 });
 		},
 	});
 	assert.equal(await wd.title(), "Vulpi E2E");
+	const invRes = await wd.invoke("get_app_dir");
+	assert.deepEqual(invRes, { cmd: "get_app_dir", argc: 1 });
+	await wd.emit("menu:action", { id: "save" });
+	assert.ok(seenWdRequests.some((r) => r.url.endsWith("/execute/async")));
+	await assert.rejects(
+		() => wd.invoke("fail.cmd"),
+		(e) => e instanceof VulpiError && e.message.includes("capability denied"),
+	);
 	await wd.close();
 });
 
@@ -369,6 +393,7 @@ test("Track E: plugin-http streaming/download, plugin-fs multi-root/tree/binary,
 			const parsed = JSON.parse(String(p));
 			return `${parsed.root}:${parsed.path}`;
 		},
+		"fs.write": () => "ok",
 		"fs.move": () => "ok",
 		"fs.tree": () =>
 			JSON.stringify([{ path: "clips/a.mp4", name: "a.mp4", is_dir: false, size: 100, modified_ms: 1 }]),
@@ -437,6 +462,17 @@ test("Track E: plugin-http streaming/download, plugin-fs multi-root/tree/binary,
 		assert.equal(dl.size, 4096);
 
 		assert.equal(await pluginFs.read("cfg.json", { root: "App" }), "App:cfg.json");
+		assert.equal(await readTextFile("cfg.json", { root: "App" }), "App:cfg.json");
+		assert.equal(await writeTextFile("/tmp/exported.md", "# hello"), undefined);
+		assert.equal(
+			mock.calls.some(
+				(c) =>
+					c.type === "invoke" &&
+					c.command === "fs.write" &&
+					c.args === "/tmp/exported.md\n# hello",
+			),
+			true,
+		);
 		assert.equal(await pluginFs.move("a.txt", "b.txt", { root: "App", dstRoot: "Cache" }), "ok");
 		const tree = await pluginFs.fileTree("clips", { root: "App", depth: 2 });
 		assert.equal(tree[0].name, "a.mp4");
@@ -558,24 +594,58 @@ interface StrictServerOptions {
 	host?: string | boolean;
 	hmr?: boolean | { overlay?: boolean; port?: number };
 }
+type StrictPluginOption =
+	| StrictPlugin
+	| null
+	| undefined
+	| false
+	| Promise<StrictPlugin | null | undefined | false>
+	| StrictPluginOption[];
+interface StrictPlugin {
+	name: string;
+	config?: (c: StrictViteUserConfig, env: { command: "build" | "serve"; mode: string }) => StrictViteUserConfig | ViteConfigPatch | void | Promise<StrictViteUserConfig | ViteConfigPatch | void>;
+}
 interface StrictViteUserConfig {
 	root?: string;
 	base?: string;
-	plugins?: Array<{ name: string; config?: (c: StrictViteUserConfig, env: { command: "build" | "serve"; mode: string }) => StrictViteUserConfig | ViteConfigPatch | void }>;
+	plugins?: StrictPluginOption[];
 	build?: StrictBuildEnvironmentOptions;
 	worker?: StrictWorkerOptions;
 	server?: StrictServerOptions;
+	clearScreen?: boolean;
+}
+type StrictUserConfigExport =
+	| StrictViteUserConfig
+	| Promise<StrictViteUserConfig>
+	| ((env: { command: "build" | "serve"; mode: string }) => StrictViteUserConfig | Promise<StrictViteUserConfig>);
+function strictDefineConfig(config: StrictViteUserConfig): StrictViteUserConfig;
+function strictDefineConfig(config: Promise<StrictViteUserConfig>): Promise<StrictViteUserConfig>;
+function strictDefineConfig(config: (env: { command: "build" | "serve"; mode: string }) => StrictViteUserConfig | Promise<StrictViteUserConfig>): typeof config;
+function strictDefineConfig(config: StrictUserConfigExport): StrictUserConfigExport {
+	return config;
 }
 const plugin = vulpiVitePlugin();
 const strictUserConfig: StrictViteUserConfig = {
 	build: { target: false, outDir: "dist", minify: false },
 	worker: { format: "es", plugins: () => [] },
-	server: { hmr: { overlay: true } },
+	server: { hmr: { overlay: false } },
 	plugins: [plugin],
 };
+const asyncConfig = strictDefineConfig(async () => ({
+	plugins: [vulpiVitePlugin()],
+	build: { target: false as const },
+	clearScreen: false,
+	server: {
+		port: 1420,
+		strictPort: true,
+		host: false,
+		hmr: { overlay: false },
+	},
+}));
 const cfg: ViteMinimalConfig = strictUserConfig;
 const patch = plugin.config(cfg, { command: "build" });
 void patch;
+void asyncConfig;
 `,
 		);
 		const tscBin = path.join(ROOT, "node_modules", ".bin", process.platform === "win32" ? "tsc.cmd" : "tsc");
