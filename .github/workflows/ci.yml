@@ -99,12 +99,12 @@ jobs:
       - name: Build workspace packages
         run: npm run build
 
-      - name: Stage and SHA-256-verify vulpi v0.16.2 native binaries
+      - name: Stage and SHA-256-verify vulpi v0.16.3 native binaries
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/stage-cli-binaries.mjs --from-release v0.16.2 --repo vulpi-apps/vulpi --strict-all
+        run: node scripts/stage-cli-binaries.mjs --from-release v0.16.3 --repo vulpi-apps/vulpi --strict-all
 
-      - name: Verify tarballs & clean-env --ignore-scripts execution (with real v0.16.2 binary)
+      - name: Verify tarballs & clean-env --ignore-scripts execution (with real v0.16.3 binary)
         run: node scripts/verify-tarballs.mjs --managers ${{ matrix.manager }} --require-all --require-real-cli
 
   ci-gate:
