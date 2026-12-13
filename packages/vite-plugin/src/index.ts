@@ -40,6 +40,39 @@ export interface VulpiVitePluginOptions {
 	codegen?: boolean | CodegenOptions;
 }
 
+export type ViteHmrOption =
+	| boolean
+	| {
+			protocol?: string;
+			host?: string;
+			port?: number;
+			path?: string;
+			timeout?: number;
+			overlay?: boolean;
+			clientPort?: number;
+			server?: unknown;
+	  };
+
+export interface ViteBuildPatch {
+	outDir?: string;
+	target?: string | string[] | false;
+}
+
+export interface ViteServerPatch {
+	port?: number;
+	strictPort?: boolean;
+	host?: string | boolean;
+	hmr?: ViteHmrOption;
+}
+
+export interface ViteConfigPatch {
+	root?: string;
+	base?: string;
+	command?: "build" | "serve";
+	build?: ViteBuildPatch;
+	server?: ViteServerPatch;
+}
+
 export interface ViteMinimalConfig {
 	root?: string;
 	base?: string;
@@ -51,14 +84,14 @@ export interface ViteMinimalConfig {
 	};
 	build?: {
 		outDir?: string;
-		target?: string | string[];
+		target?: string | string[] | false;
 		[key: string]: unknown;
 	};
 	server?: {
 		port?: number;
 		strictPort?: boolean;
 		host?: string | boolean;
-		hmr?: boolean | Record<string, unknown>;
+		hmr?: ViteHmrOption;
 	};
 }
 
@@ -250,11 +283,11 @@ export function vulpiVitePlugin(options: VulpiVitePluginOptions = {}) {
 	return {
 		name: "@vulpi-apps/vite-plugin",
 
-		config(userConfig: ViteMinimalConfig, env?: { command?: "build" | "serve" }) {
+		config(userConfig: ViteMinimalConfig, env?: { command?: "build" | "serve" }): ViteConfigPatch {
 			const root = options.projectRoot ?? userConfig.root ?? process.cwd();
 			const cfg = loadVulpiConfig(root);
 			const isBuild = (env?.command ?? userConfig.command) === "build";
-			const patch: ViteMinimalConfig = {};
+			const patch: ViteConfigPatch = {};
 
 			if (isBuild && userConfig.base === undefined) {
 				patch.base = "./";

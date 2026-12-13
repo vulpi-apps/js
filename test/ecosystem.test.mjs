@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -527,4 +528,51 @@ test("Track E: createWebDriverSession launches WebKitWebDriver with VULPI_WEBVIE
 	assert.equal(manifest.assets[0].mimeType, "video/mp4");
 	assert.equal(manifest.assets[1].mimeType, "application/javascript; charset=utf-8");
 	assert.equal(new VulpiError("invalid_argument", "boom").code, "invalid_argument");
+
+	// Verify Vite 6 BuildEnvironmentOptions `build: { target: false }` passes strict tsc without TS2769
+	const buildFalsePatch = plugin.config(
+		{ command: "build", build: { target: false, outDir: "dist" } },
+		{ command: "build" },
+	);
+	assert.equal(buildFalsePatch.base, "./");
+
+	const typeTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vulpi-vite-types-"));
+	try {
+		const checkFile = path.join(typeTmpDir, "vite6-compat.ts");
+		const vitePluginEntry = path.join(ROOT, "packages", "vite-plugin", "dist", "index.js").replace(/\\/g, "/");
+		fs.writeFileSync(
+			checkFile,
+			`import { vulpiVitePlugin, type ViteMinimalConfig } from ${JSON.stringify(vitePluginEntry)};
+const cfg: ViteMinimalConfig = {
+	command: "build",
+	build: { target: false, outDir: "dist" },
+	worker: { format: "es" },
+	server: { hmr: { overlay: true } },
+};
+const plugin = vulpiVitePlugin();
+const patch = plugin.config(cfg, { command: "build" });
+void patch;
+`,
+		);
+		const tscBin = path.join(ROOT, "node_modules", ".bin", process.platform === "win32" ? "tsc.cmd" : "tsc");
+		const tscRes = spawnSync(
+			tscBin,
+			[
+				"--noEmit",
+				"--strict",
+				"--target",
+				"ES2022",
+				"--module",
+				"NodeNext",
+				"--moduleResolution",
+				"NodeNext",
+				"--skipLibCheck",
+				checkFile,
+			],
+			{ cwd: ROOT, encoding: "utf8", shell: process.platform === "win32" },
+		);
+		assert.equal(tscRes.status, 0, `strict tsc check failed: ${tscRes.stdout}\n${tscRes.stderr}`);
+	} finally {
+		fs.rmSync(typeTmpDir, { recursive: true, force: true });
+	}
 });
