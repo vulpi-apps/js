@@ -20,6 +20,10 @@
     { "path": "./packages/automation" },
     { "path": "./packages/window" },
     { "path": "./packages/plugin-opener" },
-    { "path": "./packages/plugin-idle" }
+    { "path": "./packages/plugin-idle" },
+    { "path": "./packages/plugin-menu" },
+    { "path": "./packages/plugin-dialog" },
+    { "path": "./packages/plugin-notification" },
+    { "path": "./packages/plugin-sidecar" }
   ]
 }

@@ -30,6 +30,7 @@ import {
 } from "@vulpi-apps/test";
 import { createAssetManifest, vulpiVitePlugin } from "@vulpi-apps/vite-plugin";
 import {
+	AUTHORIZED_TRACK_C_ADAPTER_SLUGS,
 	generateCycloneDxSbom,
 	RESERVED_CAPABILITY_SLUGS,
 	verifyCycloneDxSbom,
@@ -37,7 +38,7 @@ import {
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 
-test("zero packages exist for any of @medvednikov's 14 reserved capabilities", () => {
+test("zero unauthorized packages exist for @medvednikov's reserved capabilities (Track C wrappers stay thin IPC-only)", () => {
 	const pkgDirs = fs
 		.readdirSync(path.join(ROOT, "packages"), { withFileTypes: true })
 		.filter((d) => d.isDirectory())
@@ -46,6 +47,17 @@ test("zero packages exist for any of @medvednikov's 14 reserved capabilities", (
 	for (const dirName of pkgDirs) {
 		if (dirName.startsWith("plugin-")) {
 			const slug = dirName.slice("plugin-".length);
+			if (AUTHORIZED_TRACK_C_ADAPTER_SLUGS.has(slug)) {
+				const pkg = JSON.parse(
+					fs.readFileSync(path.join(ROOT, "packages", dirName, "package.json"), "utf8"),
+				);
+				assert.deepEqual(
+					Object.keys(pkg.dependencies ?? {}),
+					["@vulpi-apps/api"],
+					`Track C adapter ${dirName} must remain a thin @vulpi-apps/api wrapper`,
+				);
+				continue;
+			}
 			assert.equal(
 				RESERVED_CAPABILITY_SLUGS.has(slug),
 				false,
@@ -320,11 +332,11 @@ test("all 11 non-reserved @vulpi-apps/plugin-* packages follow core adapter wire
 	}
 });
 
-test("CycloneDX SBOM generation covers all 28 packages and validates cleanly", () => {
+test("CycloneDX SBOM generation covers all 32 packages and validates cleanly", () => {
 	const sbom = generateCycloneDxSbom({ rootDir: ROOT });
 	assert.equal(sbom.bomFormat, "CycloneDX");
 	assert.equal(sbom.specVersion, "1.5");
-	assert.equal(sbom.components.length, 28);
+	assert.equal(sbom.components.length, 32);
 	assert.deepEqual(verifyCycloneDxSbom(sbom), []);
 });
 

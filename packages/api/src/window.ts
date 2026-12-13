@@ -22,6 +22,30 @@ export interface MonitorInfo {
 
 export type GdkBackend = "x11" | "wayland" | "macos" | "windows" | string;
 
+export type DragDropEventKind = "enter" | "over" | "drop" | "leave";
+
+export interface DragDropEvent {
+	kind: DragDropEventKind;
+	paths: string[];
+	x: number;
+	y: number;
+}
+
+export interface GrantEntryLike {
+	id: string;
+	path: string;
+	mode: string;
+	persistent: boolean;
+	webview_id?: string;
+	expires_at?: number | null;
+}
+
+export interface WebviewHandle {
+	readonly label: string;
+	readonly windowId: number;
+	onDragDropEvent(handler: VulpiHandler<DragDropEvent>): Unsubscribe;
+}
+
 export interface WindowOptions {
 	label?: string;
 	windowId?: number;
@@ -59,6 +83,7 @@ export interface WindowHandle {
 	close(): Promise<void>;
 	onMoved(handler: VulpiHandler<WindowPosition>): Unsubscribe;
 	onResized(handler: VulpiHandler<WindowSize>): Unsubscribe;
+	onDragDropEvent(handler: VulpiHandler<DragDropEvent>): Unsubscribe;
 	emit(event: string, payload?: unknown): Promise<void>;
 }
 
@@ -112,6 +137,21 @@ function normalizeSizePayload(raw: unknown): WindowSize {
 	return {
 		width: typeof obj.width === "number" ? obj.width : Number(obj.width ?? 0),
 		height: typeof obj.height === "number" ? obj.height : Number(obj.height ?? 0),
+	};
+}
+
+function normalizeDragDropPayload(raw: unknown): DragDropEvent {
+	const obj = parseJson<Partial<DragDropEvent>>(raw, "file_drop:event");
+	const kindRaw = String(obj.kind ?? "leave").toLowerCase();
+	const kind: DragDropEventKind =
+		kindRaw === "enter" || kindRaw === "over" || kindRaw === "drop" || kindRaw === "leave"
+			? kindRaw
+			: "leave";
+	return {
+		kind,
+		paths: Array.isArray(obj.paths) ? obj.paths.map(String) : [],
+		x: typeof obj.x === "number" ? obj.x : Number(obj.x ?? 0),
+		y: typeof obj.y === "number" ? obj.y : Number(obj.y ?? 0),
 	};
 }
 
@@ -320,6 +360,17 @@ export function getCurrentWindow(labelOrOptions: string | WindowOptions = "main"
 				handler(normalizeSizePayload(raw));
 			});
 		},
+		onDragDropEvent(handler: VulpiHandler<DragDropEvent>): Unsubscribe {
+			if (typeof handler !== "function") {
+				throw new VulpiError(
+					"invalid_argument",
+					"window.onDragDropEvent: handler must be a function",
+				);
+			}
+			return listen<unknown>("file_drop:event", (raw) => {
+				handler(normalizeDragDropPayload(raw));
+			});
+		},
 		async emit(event: string, payload?: unknown) {
 			await emit(event, payload);
 		},
@@ -328,4 +379,52 @@ export function getCurrentWindow(labelOrOptions: string | WindowOptions = "main"
 
 export function getWindow(windowId: number): WindowHandle {
 	return getCurrentWindow({ windowId });
+}
+
+export function getCurrentWebview(labelOrOptions: string | WindowOptions = "main"): WebviewHandle {
+	const win = getCurrentWindow(labelOrOptions);
+	return {
+		label: win.label,
+		windowId: win.windowId,
+		onDragDropEvent: win.onDragDropEvent,
+	};
+}
+
+export async function draggedFilePaths(): Promise<string[]> {
+	const raw = await invoke<unknown>("file_drop.dragged_paths");
+	if (Array.isArray(raw)) return raw.map(String);
+	const parsed = parseJson<unknown>(raw, "file_drop.dragged_paths");
+	if (!Array.isArray(parsed)) {
+		throw new VulpiError("invalid_response", "file_drop.dragged_paths: expected array", {
+			cause: raw,
+		});
+	}
+	return parsed.map(String);
+}
+
+export async function grantDroppedPaths(
+	paths: string[],
+	options?: { persistent?: boolean; webviewId?: string },
+): Promise<GrantEntryLike[]> {
+	if (!Array.isArray(paths) || paths.length === 0) {
+		throw new VulpiError(
+			"invalid_argument",
+			"file_drop.grant_paths: paths must be a non-empty array",
+		);
+	}
+	const raw = await invoke<unknown>(
+		"file_drop.grant_paths",
+		JSON.stringify({
+			paths,
+			persistent: Boolean(options?.persistent ?? false),
+			...(options?.webviewId ? { webview_id: options.webviewId } : {}),
+		}),
+	);
+	const parsed = parseJson<unknown>(raw, "file_drop.grant_paths");
+	if (!Array.isArray(parsed)) {
+		throw new VulpiError("invalid_response", "file_drop.grant_paths: expected array", {
+			cause: raw,
+		});
+	}
+	return parsed as GrantEntryLike[];
 }

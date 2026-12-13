@@ -8,34 +8,9 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { AUTHORIZED_TRACK_C_ADAPTER_SLUGS, RESERVED_CAPABILITY_SLUGS } from "./generate-sbom.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-
-const RESERVED_SLUGS = new Set([
-	"tray",
-	"menu",
-	"menus",
-	"dialog",
-	"dialogs",
-	"clipboard",
-	"notification",
-	"notifications",
-	"shortcut",
-	"shortcuts",
-	"global-shortcut",
-	"shell",
-	"sidecar",
-	"sql",
-	"sqlite",
-	"secure-storage",
-	"keychain",
-	"deep-link",
-	"autostart",
-	"single-instance",
-	"window-state",
-	"dnd",
-	"drag-and-drop",
-]);
 
 const FORBIDDEN_SCRIPTS = ["preinstall", "install", "postinstall", "prepare"];
 
@@ -139,7 +114,19 @@ function packAllWorkspaces(tarballsDir) {
 		const pkgJson = JSON.parse(fs.readFileSync(path.join(pkgDir, "package.json"), "utf8"));
 		if (dirName.startsWith("plugin-")) {
 			const slug = dirName.slice("plugin-".length).toLowerCase();
-			assert.equal(RESERVED_SLUGS.has(slug), false, `Forbidden reserved plugin package: ${dirName}`);
+			if (AUTHORIZED_TRACK_C_ADAPTER_SLUGS.has(slug)) {
+				assert.deepEqual(
+					Object.keys(pkgJson.dependencies ?? {}),
+					["@vulpi-apps/api"],
+					`Authorized Track C adapter ${dirName} must depend only on @vulpi-apps/api`,
+				);
+			} else {
+				assert.equal(
+					RESERVED_CAPABILITY_SLUGS.has(slug),
+					false,
+					`Forbidden reserved plugin package: ${dirName}`,
+				);
+			}
 		}
 		for (const scriptName of FORBIDDEN_SCRIPTS) {
 			assert.equal(
@@ -344,13 +331,17 @@ async function verifyManagerCleanEnv(manager, registryUrl, packed, tmpRoot, opti
 	fs.writeFileSync(
 		smokeScript,
 		`import assert from "node:assert/strict";
-import { invoke, invokeBinary, createStreamChannel, app, getCurrentWindow, convertFileSrc, paths, grants, VulpiError } from "@vulpi-apps/api";
-import { getCurrentWindow as getHostWindow } from "@vulpi-apps/window";
+import { invoke, invokeBinary, createStreamChannel, app, getCurrentWindow, convertFileSrc, paths, grants, clipboard, secureStorage, windowBounds, VulpiError } from "@vulpi-apps/api";
+import { getCurrentWindow as getHostWindow, getCurrentWebview } from "@vulpi-apps/window";
 import { invoke as sdkInvoke, fs as sdkFs } from "@vulpi-apps/sdk";
 import { fs as fsSub } from "@vulpi-apps/sdk/fs";
 import { getCurrentWindow as sdkWin } from "@vulpi-apps/sdk/window";
 import { opener as sdkOpener } from "@vulpi-apps/sdk/opener";
 import { idle as sdkIdle } from "@vulpi-apps/sdk/idle";
+import { menu as sdkMenu } from "@vulpi-apps/sdk/menu";
+import { dialog as sdkDialog } from "@vulpi-apps/sdk/dialog";
+import { notification as sdkNotification } from "@vulpi-apps/sdk/notification";
+import { sidecar as sdkSidecar } from "@vulpi-apps/sdk/sidecar";
 import { createMockBridge, assertCapabilityDenied } from "@vulpi-apps/test";
 import { vulpiVitePlugin } from "@vulpi-apps/vite-plugin";
 import { definePlugin } from "@vulpi-apps/plugin-sdk";
@@ -368,11 +359,20 @@ import { connectivity } from "@vulpi-apps/plugin-connectivity";
 import { printing } from "@vulpi-apps/plugin-printing";
 import { opener } from "@vulpi-apps/plugin-opener";
 import { idle } from "@vulpi-apps/plugin-idle";
+import { menu } from "@vulpi-apps/plugin-menu";
+import { dialog } from "@vulpi-apps/plugin-dialog";
+import { notification } from "@vulpi-apps/plugin-notification";
+import { sidecar } from "@vulpi-apps/plugin-sidecar";
 
 assert.equal(sdkFs, fsSub);
 assert.equal(sdkOpener, opener);
 assert.equal(sdkIdle, idle);
+assert.equal(sdkMenu, menu);
+assert.equal(sdkDialog, dialog);
+assert.equal(sdkNotification, notification);
+assert.equal(sdkSidecar, sidecar);
 assert.equal(typeof sdkWin, "function");
+assert.equal(typeof getCurrentWebview, "function");
 assert.equal(typeof vulpiVitePlugin, "function");
 assert.equal(typeof definePlugin, "function");
 assert.equal(typeof createAutomationSession, "function");
@@ -380,10 +380,13 @@ assert.equal(typeof createWebDriverSession, "function");
 assert.equal(convertFileSrc("/tmp/my song.mp3"), "asset://localhost/tmp/my%20song.mp3");
 
 const mock = createMockBridge({
-	"app.info": () => '{"name":"smoke","version":"0.14.0"}',
+	"app.info": () => '{"name":"smoke","version":"0.14.2"}',
 	"paths.app_data_dir": () => "/home/u/.local/share/smoke",
 	"grant.list": () => "[]",
 	"window.is_focused": () => "true",
+	"clipboard.read_text": () => '{"has_text":true,"text":"clip"}',
+	"secure_storage.get": () => '{"found":true,"value":"secret"}',
+	"window_bounds.capture": () => '{"x":10,"y":20,"width":800,"height":600,"has_position":true}',
 	"fs.read": (p) => "content:" + p,
 	"storage.has": () => "true",
 	"http.request": () => '{"status_code":200,"headers":{},"body":"ok"}',
@@ -397,6 +400,10 @@ const mock = createMockBridge({
 	"printing.print": () => "ok",
 	"opener.open_url": () => "ok",
 	"idle.user_idle_ms": () => "1250",
+	"menu.set": () => "ok",
+	"dialog.open": () => '{"cancelled":false,"path":"/tmp/a.mp4","paths":["/tmp/a.mp4"],"granted_ids":["g1"]}',
+	"notification.show": () => '{"id":"n1","state":"submitted"}',
+	"sidecar.list": () => '{"commands":[],"active_runs":[]}',
 	"echo.bin": (envJson) => envJson,
 });
 const uninstall = mock.install();
@@ -405,6 +412,9 @@ try {
 	assert.equal(await paths.appDataDir(), "/home/u/.local/share/smoke");
 	assert.deepEqual(await grants.list(), []);
 	assert.equal(await getHostWindow().isFocused(), true);
+	assert.equal((await clipboard.readText()).text, "clip");
+	assert.equal((await secureStorage.get("tok")).value, "secret");
+	assert.equal((await windowBounds.capture()).width, 800);
 	assert.equal(await sdkInvoke("fs.read", "a.txt"), "content:a.txt");
 	assert.equal(await pluginFs.read("a.txt"), "content:a.txt");
 	assert.equal(await storage.has("k"), true);
@@ -419,6 +429,10 @@ try {
 	assert.equal(await printing.print(), "ok");
 	await opener.openUrl("https://example.com");
 	assert.equal(await idle.userIdleMs(), 1250);
+	await menu.setAsAppMenu([{ id: "save", label: "Save" }]);
+	assert.equal((await dialog.open()).path, "/tmp/a.mp4");
+	assert.equal((await notification.show({ title: "Hi", body: "Done" })).state, "submitted");
+	assert.deepEqual(await sidecar.list(), { commands: [], active_runs: [] });
 	const binRes = await invokeBinary("echo.bin", new Uint8Array([1, 2, 3]), "application/octet-stream");
 	assert.ok(String(binRes).includes('"total_bytes":3'));
 	await assertCapabilityDenied(() => invoke("window.set_title", "{}"), undefined).catch(async () => {
@@ -453,18 +467,22 @@ try {
 	}
 
 	if (isHostStaged) {
+		const stagedMeta = JSON.parse(fs.readFileSync(path.join(optPkgDir, "bin", "STAGED.json"), "utf8"));
+		const expectedVer = String(stagedMeta.releaseTag || "v0.15.0").replace(/^v/, "");
+		const escapedVer = expectedVer.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 		// 1a. Execute REAL staged native vulpi binary directly from installed optionalDependency
 		const realVer = await runChecked(binPath, ["--version"], {
 			cwd: appDir,
 			env: { ...process.env, VULPI_CLI_BINARY: "", VULPI_CACHE_DIR: "" },
 		});
-		assert.match(realVer.stdout, /vulpi 0\.14\.0/);
+		assert.match(realVer.stdout, new RegExp(`vulpi ${escapedVer}`));
 
 		const realInfo = await runChecked(binPath, ["info"], {
 			cwd: appDir,
 			env: { ...process.env, VULPI_CLI_BINARY: "", VULPI_CACHE_DIR: "" },
 		});
-		assert.match(realInfo.stdout, /version:\s*0\.14\.0/);
+		assert.match(realInfo.stdout, new RegExp(`version:\\s*${escapedVer}`));
 
 		const realDoctor = spawnSync(binPath, ["doctor", "--json"], {
 			cwd: appDir,
@@ -483,7 +501,7 @@ try {
 			env: { ...process.env, VULPI_CLI_BINARY: "", VULPI_CACHE_DIR: "" },
 		});
 		assert.equal(realBadCmd.status, 2, `[${manager}] Real vulpi invalid command must exit 2`);
-		console.log(`[verify-tarballs] ${manager} real native vulpi v0.14.0 execution PASSED`);
+		console.log(`[verify-tarballs] ${manager} real native vulpi v${expectedVer} execution PASSED`);
 	} else {
 		// 1b. Unstaged binary failure diagnostic
 		const unstaged = spawnSync(binPath, ["--version"], {
