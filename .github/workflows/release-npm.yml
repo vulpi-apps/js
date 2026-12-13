@@ -137,7 +137,7 @@ jobs:
             "vulpi-apps-sdk-${ver}.tgz"
           )
           for name in "${ordered[@]}"; do
-            tgz="release-tarballs/${name}"
+            tgz="./release-tarballs/${name}"
             echo "Publishing $tgz (${publish_flags[*]})"
             npm publish "$tgz" "${publish_flags[@]}"
           done
