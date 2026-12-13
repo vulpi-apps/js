@@ -1,0 +1,36 @@
+{
+  "name": "@vulpi-apps/plugin-menu",
+  "version": "0.14.2",
+  "description": "Thin TypeScript IPC client for Vulpi native menus (delegates to @medvednikov's vulpi/webview/menu V backend)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@vulpi-apps/api": "0.14.2"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vulpi-apps/js.git",
+    "directory": "packages/plugin-menu"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

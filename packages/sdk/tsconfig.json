@@ -6,13 +6,17 @@
   },
   "references": [
     { "path": "../api" },
+    { "path": "../plugin-dialog" },
     { "path": "../plugin-fs" },
     { "path": "../plugin-http" },
     { "path": "../plugin-i18n" },
     { "path": "../plugin-idle" },
     { "path": "../plugin-log" },
+    { "path": "../plugin-menu" },
+    { "path": "../plugin-notification" },
     { "path": "../plugin-opener" },
     { "path": "../plugin-os" },
+    { "path": "../plugin-sidecar" },
     { "path": "../plugin-storage" },
     { "path": "../test" },
     { "path": "../window" }

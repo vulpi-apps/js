@@ -1,0 +1,302 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+	clipboard,
+	createStreamChannel,
+	draggedFilePaths,
+	getCurrentWebview,
+	grantDroppedPaths,
+	secureStorage,
+	VulpiError,
+	windowBounds,
+} from "@vulpi-apps/api";
+import {
+	ask,
+	confirm,
+	dialog,
+	message,
+	open,
+	save,
+} from "@vulpi-apps/plugin-dialog";
+import {
+	Menu,
+	menu,
+	onMenuAction,
+	popupMenu,
+	PredefinedMenuItem,
+	setAccelerator,
+	setAsAppMenu,
+	setChecked,
+	setEnabled,
+} from "@vulpi-apps/plugin-menu";
+import {
+	notification,
+	onNotificationActivated,
+	showNotification,
+} from "@vulpi-apps/plugin-notification";
+import {
+	cancelSidecar,
+	listSidecars,
+	runSidecar,
+	sidecar,
+	writeSidecarStdin,
+} from "@vulpi-apps/plugin-sidecar";
+import { dialog as sdkDialog } from "@vulpi-apps/sdk/dialog";
+import { menu as sdkMenu } from "@vulpi-apps/sdk/menu";
+import { notification as sdkNotification } from "@vulpi-apps/sdk/notification";
+import { sidecar as sdkSidecar } from "@vulpi-apps/sdk/sidecar";
+import { createMockBridge } from "@vulpi-apps/test";
+import { getCurrentWebview as getWindowWebview, getCurrentWindow } from "@vulpi-apps/window";
+
+test("Track C-1 webview drag-drop, clipboard, secureStorage, and windowBounds", async () => {
+	assert.equal(getWindowWebview, getCurrentWebview);
+	const mock = createMockBridge({
+		"file_drop.dragged_paths": () => JSON.stringify(["/tmp/clip.mp4"]),
+		"file_drop.grant_paths": (p) => {
+			const parsed = JSON.parse(String(p));
+			return JSON.stringify(
+				parsed.paths.map((target, i) => ({
+					id: `drop-grant-${i + 1}`,
+					path: target,
+					mode: "read",
+					persistent: parsed.persistent,
+				})),
+			);
+		},
+		"clipboard.read_text": () => JSON.stringify({ has_text: true, text: "hello clipboard" }),
+		"clipboard.write_text": () => "ok",
+		"secure_storage.get": () => JSON.stringify({ found: true, value: "tok-123" }),
+		"secure_storage.set": () => "ok",
+		"secure_storage.delete": () => "ok",
+		"window_bounds.capture": () =>
+			JSON.stringify({ x: 50, y: 60, width: 1200, height: 800, has_position: true }),
+		"window_bounds.restore": () => "ok",
+	});
+	const uninstall = mock.install();
+	try {
+		const dropped = [];
+		const wv = getCurrentWebview();
+		const off = wv.onDragDropEvent((ev) => dropped.push(ev));
+		await mock.emit(
+			"file_drop:event",
+			JSON.stringify({ kind: "drop", paths: ["/tmp/clip.mp4"], x: 42, y: 84 }),
+		);
+		assert.deepEqual(dropped, [{ kind: "drop", paths: ["/tmp/clip.mp4"], x: 42, y: 84 }]);
+		off();
+
+		const winDropped = [];
+		const offWin = getCurrentWindow().onDragDropEvent((ev) => winDropped.push(ev));
+		await mock.emit("file_drop:event", { kind: "enter", paths: ["/tmp/a.png"], x: 1, y: 2 });
+		assert.equal(winDropped[0].kind, "enter");
+		offWin();
+
+		assert.deepEqual(await draggedFilePaths(), ["/tmp/clip.mp4"]);
+		const grants = await grantDroppedPaths(["/tmp/clip.mp4"], { persistent: true });
+		assert.equal(grants[0].id, "drop-grant-1");
+
+		assert.deepEqual(await clipboard.readText(), { has_text: true, text: "hello clipboard" });
+		await clipboard.writeText("copied");
+
+		assert.deepEqual(await secureStorage.get("copilot_token", "dev.dez.app"), {
+			found: true,
+			value: "tok-123",
+		});
+		await secureStorage.set("copilot_token", "tok-456", "dev.dez.app");
+		await secureStorage.delete("copilot_token", "dev.dez.app");
+
+		const bounds = await windowBounds.capture();
+		assert.equal(bounds.width, 1200);
+		await windowBounds.restore({ x: 50, y: 60, width: 1200, height: 800, hasPosition: true });
+	} finally {
+		uninstall();
+	}
+});
+
+test("Track C-1 @vulpi-apps/plugin-menu, plugin-dialog, and plugin-notification", async () => {
+	assert.equal(sdkMenu, menu);
+	assert.equal(sdkDialog, dialog);
+	assert.equal(sdkNotification, notification);
+
+	let lastMenuPayload = null;
+	const mock = createMockBridge({
+		"menu.set": (p) => {
+			lastMenuPayload = JSON.parse(String(p));
+			return "ok";
+		},
+		"menu.popup": () => "ok",
+		"menu.set_accelerator": () => "ok",
+		"menu.set_checked": () => "ok",
+		"menu.set_enabled": () => "ok",
+		"dialog.open": (p) => {
+			const inp = JSON.parse(String(p));
+			assert.equal(inp.multiple, true);
+			return JSON.stringify({
+				cancelled: false,
+				path: "/tmp/video.mp4",
+				paths: ["/tmp/video.mp4"],
+				granted_ids: ["g-open-1"],
+			});
+		},
+		"dialog.save": (p) => {
+			const inp = JSON.parse(String(p));
+			assert.equal(inp.default_name, "out.mp4");
+			return JSON.stringify({
+				cancelled: false,
+				path: "/tmp/out.mp4",
+				paths: ["/tmp/out.mp4"],
+				granted_ids: ["g-save-1"],
+			});
+		},
+		"dialog.message": () => JSON.stringify({ confirmed: true, button: "ok" }),
+		"notification.show": () => JSON.stringify({ id: "notif-1", state: "submitted" }),
+	});
+	const uninstall = mock.install();
+	try {
+		const m = await Menu.new([
+			{
+				id: "file",
+				label: "File",
+				children: [
+					{ id: "save", label: "Save", accelerator: "CmdOrCtrl+S", checked: true },
+					PredefinedMenuItem.Separator(),
+					PredefinedMenuItem.About({ appName: "Dez", version: "1.0.0" }),
+					PredefinedMenuItem.Quit(),
+				],
+			},
+		]);
+		await m.setAsAppMenu();
+		assert.equal(lastMenuPayload.items[0].kind, "submenu");
+		assert.equal(lastMenuPayload.items[0].children[0].is_check, true);
+		assert.equal(lastMenuPayload.items[0].children[2].about_options.app_name, "Dez");
+
+		await setAsAppMenu([{ id: "copy", label: "Copy" }]);
+		await popupMenu([{ id: "paste", label: "Paste" }]);
+		await setAccelerator("save", "CmdOrCtrl+Shift+S");
+		await setChecked("save", false);
+		await setEnabled("save", false);
+
+		const actions = [];
+		const offMenu = onMenuAction((ev) => actions.push(ev));
+		await mock.emit("menu:action", JSON.stringify({ id: "save" }));
+		assert.deepEqual(actions, [{ id: "save" }]);
+		offMenu();
+
+		const openRes = await open({
+			multiple: true,
+			filters: [{ name: "Media", extensions: ["mp4", "mp3"] }],
+		});
+		assert.equal(openRes.path, "/tmp/video.mp4");
+		assert.deepEqual(openRes.grantedIds, ["g-open-1"]);
+
+		const saveRes = await save({ defaultName: "out.mp4", confirmOverwrite: true });
+		assert.equal(saveRes.path, "/tmp/out.mp4");
+		assert.deepEqual(saveRes.grantedIds, ["g-save-1"]);
+
+		const msgRes = await message("Saved cleanly", { title: "Info" });
+		assert.equal(msgRes.confirmed, true);
+		assert.equal(await confirm("Continue?"), true);
+		assert.equal(await ask("Delete file?"), true);
+
+		const notifRes = await showNotification({
+			id: "notif-1",
+			title: "Render ready",
+			body: "Video exported",
+			actionLabel: "Open",
+		});
+		assert.equal(notifRes.id, "notif-1");
+		assert.equal(notifRes.state, "submitted");
+
+		const activated = [];
+		const offNotif = onNotificationActivated((ev) => activated.push(ev));
+		await mock.emit(
+			"notification:activated",
+			JSON.stringify({ id: "notif-1", action: "default", activation_token: "xdg-tok" }),
+		);
+		assert.deepEqual(activated, [
+			{ id: "notif-1", action: "default", activation_token: "xdg-tok" },
+		]);
+		offNotif();
+	} finally {
+		uninstall();
+	}
+});
+
+test("Track C-2 @vulpi-apps/plugin-sidecar supports streaming Channel, stdin, cancel, list, and sync wait", async () => {
+	assert.equal(sdkSidecar, sidecar);
+
+	const mock = createMockBridge({
+		"sidecar.run": (p) => {
+			const inp = JSON.parse(String(p));
+			if (inp.stream) {
+				return JSON.stringify({
+					run_id: "run-1",
+					channel_id: inp.channel_id,
+					command: inp.name,
+					streaming: true,
+				});
+			}
+			return JSON.stringify({
+				run_id: "run-sync-1",
+				command: inp.name,
+				exit_code: 0,
+				signal: 0,
+				stdout_b64: "b2s=",
+				stderr_b64: "",
+				stdout_text: "ok",
+				stderr_text: "",
+				cancelled: false,
+				timed_out: false,
+				output_exceeded: false,
+			});
+		},
+		"sidecar.write_stdin": () => JSON.stringify({ written: 5, closed: true }),
+		"sidecar.cancel": () => "true",
+		"sidecar.list": () =>
+			JSON.stringify({ commands: [{ name: "ffmpeg" }], active_runs: [{ run_id: "run-1" }] }),
+	});
+	const uninstall = mock.install();
+	try {
+		const seen = [];
+		const ch = createStreamChannel("sc-ch-1", {
+			onData: (ev) => seen.push(ev),
+		});
+		const streamRes = await runSidecar("ffmpeg", {
+			args: ["-version"],
+			channel: ch,
+		});
+		assert.equal(streamRes.runId, "run-1");
+		assert.equal(streamRes.channelId, "sc-ch-1");
+		await mock.emit(
+			"channel:sc-ch-1:data",
+			JSON.stringify({
+				kind: "stdout",
+				run_id: "run-1",
+				command: "ffmpeg",
+				data_b64: "ZmZtcGVn",
+				text: "ffmpeg",
+				bytes: 6,
+			}),
+		);
+		await mock.emit("channel:sc-ch-1:end", {});
+		assert.equal(seen[0].kind, "stdout");
+		assert.equal(seen[0].text, "ffmpeg");
+
+		const stdinRes = await writeSidecarStdin("run-1", "hello", true);
+		assert.deepEqual(stdinRes, { written: 5, closed: true });
+		assert.equal(await cancelSidecar("run-1"), true);
+
+		const listed = await listSidecars();
+		assert.equal(listed.commands.length, 1);
+
+		const syncRes = await runSidecar("ffprobe", { args: ["-v", "error"], wait: true });
+		assert.equal(syncRes.exit_code, 0);
+		assert.equal(syncRes.stdout_text, "ok");
+
+		await assert.rejects(
+			() => runSidecar(""),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
+	} finally {
+		uninstall();
+	}
+});

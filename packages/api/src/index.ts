@@ -1213,6 +1213,106 @@ export const grants = {
 
 export type GrantsClient = typeof grants;
 
+export interface ClipboardTextPayload {
+	has_text: boolean;
+	text: string;
+}
+
+export const clipboard = {
+	async readText(): Promise<ClipboardTextPayload> {
+		const raw = await invoke<unknown>("clipboard.read_text");
+		return parseJsonResponse<ClipboardTextPayload>(raw, "clipboard.read_text");
+	},
+	async writeText(text: string): Promise<void> {
+		if (typeof text !== "string") {
+			throw new VulpiError("invalid_argument", "clipboard.writeText: text must be a string");
+		}
+		await invoke("clipboard.write_text", JSON.stringify({ text }));
+	},
+} as const;
+
+export type ClipboardClient = typeof clipboard;
+
+export interface SecureStorageValue {
+	found: boolean;
+	value: string;
+}
+
+export const secureStorage = {
+	async get(key: string, appId = "vulpi"): Promise<SecureStorageValue> {
+		if (typeof key !== "string" || key.length === 0) {
+			throw new VulpiError("invalid_argument", "secureStorage.get: key must be a non-empty string");
+		}
+		const raw = await invoke<unknown>(
+			"secure_storage.get",
+			JSON.stringify({ app_id: appId, key }),
+		);
+		return parseJsonResponse<SecureStorageValue>(raw, "secure_storage.get");
+	},
+	async set(key: string, value: string, appId = "vulpi"): Promise<void> {
+		if (typeof key !== "string" || key.length === 0) {
+			throw new VulpiError("invalid_argument", "secureStorage.set: key must be a non-empty string");
+		}
+		if (typeof value !== "string") {
+			throw new VulpiError("invalid_argument", "secureStorage.set: value must be a string");
+		}
+		await invoke("secure_storage.set", JSON.stringify({ app_id: appId, key, value }));
+	},
+	async delete(key: string, appId = "vulpi"): Promise<void> {
+		if (typeof key !== "string" || key.length === 0) {
+			throw new VulpiError("invalid_argument", "secureStorage.delete: key must be a non-empty string");
+		}
+		await invoke("secure_storage.delete", JSON.stringify({ app_id: appId, key }));
+	},
+} as const;
+
+export type SecureStorageClient = typeof secureStorage;
+
+export interface WindowBounds {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+	has_position: boolean;
+}
+
+export interface WindowBoundsRestoreOptions {
+	windowId?: number;
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+	hasPosition?: boolean;
+}
+
+export const windowBounds = {
+	async capture(windowId = 0): Promise<WindowBounds> {
+		const raw = await invoke<unknown>(
+			"window_bounds.capture",
+			JSON.stringify({ window_id: windowId }),
+		);
+		return parseJsonResponse<WindowBounds>(raw, "window_bounds.capture");
+	},
+	async restore(options: WindowBoundsRestoreOptions): Promise<void> {
+		if (!options || typeof options !== "object") {
+			throw new VulpiError("invalid_argument", "windowBounds.restore: options must be an object");
+		}
+		await invoke(
+			"window_bounds.restore",
+			JSON.stringify({
+				window_id: options.windowId ?? 0,
+				x: options.x,
+				y: options.y,
+				width: options.width,
+				height: options.height,
+				has_position: options.hasPosition ?? true,
+			}),
+		);
+	},
+} as const;
+
+export type WindowBoundsClient = typeof windowBounds;
+
 declare global {
 	interface Window {
 		__vulpi__?: VulpiBridge;

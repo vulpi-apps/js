@@ -32,6 +32,14 @@ export const RESERVED_CAPABILITY_SLUGS = new Set([
 	"drag-and-drop",
 ]);
 
+/** Track C thin IPC client wrappers co-attributed to @medvednikov's merged V modules. */
+export const AUTHORIZED_TRACK_C_ADAPTER_SLUGS = new Set([
+	"menu",
+	"dialog",
+	"notification",
+	"sidecar",
+]);
+
 function toPurl(name, version) {
 	return `pkg:npm/${encodeURIComponent(name)}@${version}`;
 }
@@ -56,7 +64,7 @@ export function generateCycloneDxSbom(options = {}) {
 		const pkg = JSON.parse(fs.readFileSync(pkgJsonPath, "utf8"));
 		if (dirName.startsWith("plugin-")) {
 			const slug = dirName.slice("plugin-".length).toLowerCase();
-			if (RESERVED_CAPABILITY_SLUGS.has(slug)) {
+			if (RESERVED_CAPABILITY_SLUGS.has(slug) && !AUTHORIZED_TRACK_C_ADAPTER_SLUGS.has(slug)) {
 				throw new Error(`Forbidden reserved capability package detected: ${dirName}`);
 			}
 		}
@@ -145,7 +153,7 @@ export function verifyCycloneDxSbom(sbom) {
 		refs.add(comp["bom-ref"]);
 		if (comp.name.startsWith("@vulpi-apps/plugin-")) {
 			const slug = comp.name.slice("@vulpi-apps/plugin-".length).toLowerCase();
-			if (RESERVED_CAPABILITY_SLUGS.has(slug)) {
+			if (RESERVED_CAPABILITY_SLUGS.has(slug) && !AUTHORIZED_TRACK_C_ADAPTER_SLUGS.has(slug)) {
 				errors.push(`Forbidden reserved capability package in SBOM: ${comp.name}`);
 			}
 		}

@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/sdk",
-  "version": "0.14.1",
+  "version": "0.14.2",
   "description": "Compatibility re-export of @vulpi-apps/api and core plugins (prefer @vulpi-apps/api for new projects)",
   "type": "module",
   "main": "./dist/index.js",
@@ -46,6 +46,22 @@
     "./idle": {
       "types": "./dist/idle.d.ts",
       "import": "./dist/idle.js"
+    },
+    "./menu": {
+      "types": "./dist/menu.d.ts",
+      "import": "./dist/menu.js"
+    },
+    "./dialog": {
+      "types": "./dist/dialog.d.ts",
+      "import": "./dist/dialog.js"
+    },
+    "./notification": {
+      "types": "./dist/notification.d.ts",
+      "import": "./dist/notification.js"
+    },
+    "./sidecar": {
+      "types": "./dist/sidecar.d.ts",
+      "import": "./dist/sidecar.js"
     }
   },
   "files": [
@@ -54,17 +70,21 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@vulpi-apps/api": "0.14.1",
-    "@vulpi-apps/plugin-fs": "0.14.1",
-    "@vulpi-apps/plugin-http": "0.14.1",
-    "@vulpi-apps/plugin-i18n": "0.14.1",
-    "@vulpi-apps/plugin-idle": "0.14.1",
-    "@vulpi-apps/plugin-log": "0.14.1",
-    "@vulpi-apps/plugin-opener": "0.14.1",
-    "@vulpi-apps/plugin-os": "0.14.1",
-    "@vulpi-apps/plugin-storage": "0.14.1",
-    "@vulpi-apps/test": "0.14.1",
-    "@vulpi-apps/window": "0.14.1"
+    "@vulpi-apps/api": "0.14.2",
+    "@vulpi-apps/plugin-dialog": "0.14.2",
+    "@vulpi-apps/plugin-fs": "0.14.2",
+    "@vulpi-apps/plugin-http": "0.14.2",
+    "@vulpi-apps/plugin-i18n": "0.14.2",
+    "@vulpi-apps/plugin-idle": "0.14.2",
+    "@vulpi-apps/plugin-log": "0.14.2",
+    "@vulpi-apps/plugin-menu": "0.14.2",
+    "@vulpi-apps/plugin-notification": "0.14.2",
+    "@vulpi-apps/plugin-opener": "0.14.2",
+    "@vulpi-apps/plugin-os": "0.14.2",
+    "@vulpi-apps/plugin-sidecar": "0.14.2",
+    "@vulpi-apps/plugin-storage": "0.14.2",
+    "@vulpi-apps/test": "0.14.2",
+    "@vulpi-apps/window": "0.14.2"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

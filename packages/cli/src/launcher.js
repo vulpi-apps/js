@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 
-export const CLI_VERSION = "0.14.1";
+export const CLI_VERSION = "0.14.2";
 
 export const TARGET_MAP = Object.freeze({
 	"linux:x64:glibc": {
