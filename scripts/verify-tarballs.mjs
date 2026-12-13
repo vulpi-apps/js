@@ -161,6 +161,17 @@ function packAllWorkspaces(tarballsDir) {
 
 		if (pkgJson.name === "@vulpi-apps/cli") {
 			assert.ok(tarList.includes("package/bin/vulpi.js"), "@vulpi-apps/cli missing bin/vulpi.js");
+			for (const schemaName of [
+				"vulpi.config.schema.json",
+				"capabilities.schema.json",
+				"updater.schema.json",
+				"resource-manifest.schema.json",
+			]) {
+				assert.ok(
+					tarList.includes(`package/schemas/v1/${schemaName}`),
+					`@vulpi-apps/cli missing schemas/v1/${schemaName} in tarball`,
+				);
+			}
 			const tarVerbose = execFileSync("tar", ["-tvzf", tgzPath, "package/bin/vulpi.js"], {
 				encoding: "utf8",
 			});
@@ -331,6 +342,8 @@ async function verifyManagerCleanEnv(manager, registryUrl, packed, tmpRoot, opti
 	fs.writeFileSync(
 		smokeScript,
 		`import assert from "node:assert/strict";
+import fs from "node:fs";
+import { createRequire } from "node:module";
 import { invoke, invokeBinary, createStreamChannel, app, getCurrentWindow, convertFileSrc, paths, grants, clipboard, secureStorage, windowBounds, VulpiError } from "@vulpi-apps/api";
 import { getCurrentWindow as getHostWindow, getCurrentWebview } from "@vulpi-apps/window";
 import { invoke as sdkInvoke, fs as sdkFs } from "@vulpi-apps/sdk";
@@ -378,6 +391,16 @@ assert.equal(typeof definePlugin, "function");
 assert.equal(typeof createAutomationSession, "function");
 assert.equal(typeof createWebDriverSession, "function");
 assert.equal(convertFileSrc("/tmp/my song.mp3"), "asset://localhost/tmp/my%20song.mp3");
+
+const smokeReq = createRequire(import.meta.url);
+const cliConfigSchema = JSON.parse(
+	fs.readFileSync(smokeReq.resolve("@vulpi-apps/cli/schemas/vulpi.config.schema.json"), "utf8"),
+);
+const cliCapsSchema = JSON.parse(
+	fs.readFileSync(smokeReq.resolve("@vulpi-apps/cli/schemas/v1/capabilities.schema.json"), "utf8"),
+);
+assert.equal(cliConfigSchema.$schema, "https://json-schema.org/draft/2020-12/schema");
+assert.equal(cliCapsSchema.$schema, "https://json-schema.org/draft/2020-12/schema");
 
 const mock = createMockBridge({
 	"app.info": () => '{"name":"smoke","version":"0.14.2"}',

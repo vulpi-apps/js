@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -14,6 +15,7 @@ import {
 	signalExitCode,
 } from "@vulpi-apps/cli";
 import { parseSha256Sums, stageBinary } from "../scripts/stage-cli-binaries.mjs";
+import { SCHEMA_NAMES, syncSchemasFrom, validateBundledSchemas } from "../scripts/sync-schemas.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 
@@ -376,5 +378,26 @@ test("stage-cli-binaries validates ELF/Mach-O/PE magic headers and stages cleanl
 		);
 	} finally {
 		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+});
+
+test("@vulpi-apps/cli bundles and exports all 4 Draft 2020-12 JSON Schemas", async () => {
+	const validated = validateBundledSchemas();
+	assert.equal(validated.length, 4);
+
+	const rootRequire = createRequire(import.meta.url);
+	for (const name of SCHEMA_NAMES) {
+		const resolvedV1 = rootRequire.resolve(`@vulpi-apps/cli/schemas/v1/${name}`);
+		const resolvedAlias = rootRequire.resolve(`@vulpi-apps/cli/schemas/${name}`);
+		assert.equal(fs.realpathSync(resolvedV1), fs.realpathSync(resolvedAlias));
+		const parsed = JSON.parse(fs.readFileSync(resolvedV1, "utf8"));
+		assert.equal(parsed.$schema, "https://json-schema.org/draft/2020-12/schema");
+		assert.equal(parsed.$id, `https://vulpi-apps.github.io/schemas/v1/${name}`);
+	}
+
+	const siblingVulpi = path.resolve(import.meta.dirname, "..", "..", "vulpi");
+	if (fs.existsSync(path.join(siblingVulpi, "schemas", "v1", "vulpi.config.schema.json"))) {
+		const matched = syncSchemasFrom(siblingVulpi, { checkOnly: true });
+		assert.equal(matched.length, 4);
 	}
 });
