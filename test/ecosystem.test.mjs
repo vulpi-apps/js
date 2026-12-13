@@ -542,14 +542,38 @@ test("Track E: createWebDriverSession launches WebKitWebDriver with VULPI_WEBVIE
 		const vitePluginEntry = path.join(ROOT, "packages", "vite-plugin", "dist", "index.js").replace(/\\/g, "/");
 		fs.writeFileSync(
 			checkFile,
-			`import { vulpiVitePlugin, type ViteMinimalConfig } from ${JSON.stringify(vitePluginEntry)};
-const cfg: ViteMinimalConfig = {
-	command: "build",
-	build: { target: false, outDir: "dist" },
-	worker: { format: "es" },
-	server: { hmr: { overlay: true } },
-};
+			`import { vulpiVitePlugin, type ViteMinimalConfig, type ViteConfigPatch } from ${JSON.stringify(vitePluginEntry)};
+interface StrictBuildEnvironmentOptions {
+	outDir?: string;
+	target?: "modules" | (string & {}) | string[] | false;
+	minify?: boolean | "terser" | "esbuild";
+}
+interface StrictWorkerOptions {
+	format?: "es" | "iife";
+	plugins?: () => unknown[];
+}
+interface StrictServerOptions {
+	port?: number;
+	strictPort?: boolean;
+	host?: string | boolean;
+	hmr?: boolean | { overlay?: boolean; port?: number };
+}
+interface StrictViteUserConfig {
+	root?: string;
+	base?: string;
+	plugins?: Array<{ name: string; config?: (c: StrictViteUserConfig, env: { command: "build" | "serve"; mode: string }) => StrictViteUserConfig | ViteConfigPatch | void }>;
+	build?: StrictBuildEnvironmentOptions;
+	worker?: StrictWorkerOptions;
+	server?: StrictServerOptions;
+}
 const plugin = vulpiVitePlugin();
+const strictUserConfig: StrictViteUserConfig = {
+	build: { target: false, outDir: "dist", minify: false },
+	worker: { format: "es", plugins: () => [] },
+	server: { hmr: { overlay: true } },
+	plugins: [plugin],
+};
+const cfg: ViteMinimalConfig = strictUserConfig;
 const patch = plugin.config(cfg, { command: "build" });
 void patch;
 `,

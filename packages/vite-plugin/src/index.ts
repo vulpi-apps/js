@@ -80,12 +80,10 @@ export interface ViteMinimalConfig {
 	plugins?: unknown[];
 	worker?: {
 		format?: "es" | "iife";
-		[key: string]: unknown;
 	};
 	build?: {
 		outDir?: string;
 		target?: string | string[] | false;
-		[key: string]: unknown;
 	};
 	server?: {
 		port?: number;
