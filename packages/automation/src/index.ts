@@ -214,18 +214,49 @@ export class WebDriverAutomationDriver implements AutomationDriver {
 		return await this.#request<T>("POST", `/session/${sid}/execute/sync`, { script, args });
 	}
 
+	async evalAsync<T = unknown>(script: string, args: unknown[] = []): Promise<T> {
+		const sid = await this.#ensureSession();
+		return await this.#request<T>("POST", `/session/${sid}/execute/async`, { script, args });
+	}
+
 	async invoke<T = unknown>(command: string, args?: unknown): Promise<T> {
-		return await this.eval<T>(
-			"return window.__vulpi__.invoke(arguments[0], arguments[1]);",
-			[command, args ?? null],
+		const scriptArgs = args === undefined ? [command] : [command, args];
+		const res = await this.evalAsync<{ ok?: boolean; value?: T; error?: string } | null>(
+			"const done = arguments[arguments.length - 1]; " +
+				"const cmd = arguments[0]; " +
+				"const hasArgs = arguments.length > 2; " +
+				"const payload = hasArgs ? arguments[1] : undefined; " +
+				"Promise.resolve(hasArgs ? window.__vulpi__.invoke(cmd, payload) : window.__vulpi__.invoke(cmd)).then(" +
+				"(value) => done({ ok: true, value }), " +
+				"(err) => done({ ok: false, error: err && err.message ? err.message : String(err) })" +
+				");",
+			scriptArgs,
 		);
+		if (res && typeof res === "object" && "ok" in res) {
+			if (!res.ok) {
+				throw new VulpiError("invalid_response", res.error ?? `invoke("${command}") failed`);
+			}
+			return res.value as T;
+		}
+		return res as unknown as T;
 	}
 
 	async emit(event: string, payload?: unknown): Promise<void> {
-		await this.eval(
-			"return window.__vulpi__.emit(arguments[0], arguments[1]);",
-			[event, payload ?? null],
+		const scriptArgs = payload === undefined ? [event] : [event, payload];
+		const res = await this.evalAsync<{ ok?: boolean; error?: string } | null>(
+			"const done = arguments[arguments.length - 1]; " +
+				"const ev = arguments[0]; " +
+				"const hasPayload = arguments.length > 2; " +
+				"const payload = hasPayload ? arguments[1] : undefined; " +
+				"Promise.resolve(hasPayload ? window.__vulpi__.emit(ev, payload) : window.__vulpi__.emit(ev)).then(" +
+				"() => done({ ok: true }), " +
+				"(err) => done({ ok: false, error: err && err.message ? err.message : String(err) })" +
+				");",
+			scriptArgs,
 		);
+		if (res && typeof res === "object" && res.ok === false) {
+			throw new VulpiError("invalid_response", res.error ?? `emit("${event}") failed`);
+		}
 	}
 
 	listen(): Unsubscribe {

@@ -118,6 +118,20 @@ export async function fsWrite(
 	return invoke<string>("fs.write", `${path}\n${content}`);
 }
 
+/** Alias for `fsRead`, reading a UTF-8 text file relative to a scoped root or granted absolute path. */
+export async function readTextFile(path: string, options?: FsRootOptions): Promise<string> {
+	return fsRead(path, options);
+}
+
+/** Writes a UTF-8 text file relative to a scoped root or granted absolute path, resolving to `void`. */
+export async function writeTextFile(
+	path: string,
+	content: string,
+	options?: FsRootOptions,
+): Promise<void> {
+	await fsWrite(path, content, options);
+}
+
 export async function fsList(path = "", options?: FsRootOptions): Promise<string[]> {
 	requirePath(path, "fs.list", true);
 	const payload = options?.root ? JSON.stringify({ root: options.root, path }) : path;
@@ -376,6 +390,8 @@ export async function fsWriteBytes(
 export const fs = {
 	read: fsRead,
 	write: fsWrite,
+	readTextFile,
+	writeTextFile,
 	list: fsList,
 	stat: fsStat,
 	mkdir: fsMkdir,

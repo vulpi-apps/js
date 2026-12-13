@@ -32,6 +32,8 @@ export {
 	fsTempFolders,
 	fsWrite,
 	fsWriteBytes,
+	readTextFile,
+	writeTextFile,
 	type BaseDirectory,
 	type FileStat,
 	type FileTreeNode,
