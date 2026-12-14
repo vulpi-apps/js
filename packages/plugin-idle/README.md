@@ -1,14 +1,53 @@
-# @vulpi-apps/plugin-idle
+<div align="center">
 
-System user idle-time detection IPC client for Vulpi desktop applications.
+<a href="https://vulpi-apps.github.io/">
+  <img src="https://raw.githubusercontent.com/vulpi-apps/.github/main/assets/vulpi-hero-banner.png" width="680" alt="Vulpi — Web technologies. Native power. Built with V." />
+</a>
 
-## Usage
+<h1><code>@vulpi-apps/plugin-idle</code></h1>
+
+<p>User idle-time IPC client for <strong>Vulpi</strong> desktop applications.</p>
+
+<p>
+  <a href="https://www.npmjs.com/package/@vulpi-apps/plugin-idle"><img src="https://img.shields.io/npm/v/@vulpi-apps/plugin-idle?style=flat-square&color=CB3837" alt="npm version" /></a>
+  <a href="https://vulpi-apps.github.io/docs/security/"><img src="https://img.shields.io/badge/OIDC-Provenance-2EA44F?style=flat-square" alt="OIDC Provenance" /></a>
+  <a href="https://github.com/vulpi-apps/js/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-2EA44F?style=flat-square" alt="License MIT" /></a>
+  <a href="https://vulpi-apps.github.io/docs/"><img src="https://img.shields.io/badge/docs-vulpi--apps.github.io-E67E22?style=flat-square" alt="Docs" /></a>
+</p>
+
+</div>
+
+---
+
+`@vulpi-apps/plugin-idle` reports how long the user has been idle on the host desktop (`idle.user_idle_ms`) — handy for auto-lock screens, presence indicators, or deferred background sync.
+
+## Install
+
+```bash
+npm install @vulpi-apps/plugin-idle
+```
+
+## Quick Example
 
 ```ts
 import { userIdleMs } from "@vulpi-apps/plugin-idle";
 
 const idleMs = await userIdleMs();
-if (idleMs !== null && idleMs > 60_000) {
-	console.log("User idle for", idleMs, "ms");
+if (idleMs !== null && idleMs > 5 * 60 * 1000) {
+  console.log("User has been idle for over 5 minutes");
 }
 ```
+
+---
+
+<div align="center">
+  <a href="https://vulpi-apps.github.io/docs/">Docs Hub</a> ·
+  <a href="https://vulpi-apps.github.io/docs/security/">Security Posture</a> ·
+  <a href="https://vulpi-apps.github.io/benchmarks/">Benchmarks</a> ·
+  <a href="https://vulpi-apps.github.io/blog/migrating-dez-from-tauri-to-vulpi/">Dez Case Study</a> ·
+  <a href="https://github.com/vulpi-apps/vulpi">GitHub</a>
+</div>
+
+## License
+
+MIT — see [LICENSE](https://github.com/vulpi-apps/js/blob/main/LICENSE).
