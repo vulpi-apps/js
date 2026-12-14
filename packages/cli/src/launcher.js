@@ -200,6 +200,13 @@ export function resolveBinaryPath(options = {}) {
 
 	const envOverride = env?.VULPI_CLI_BINARY?.trim();
 	if (envOverride) {
+		if (platform === "win32" && /\.(cmd|bat)$/i.test(envOverride)) {
+			throw new CliResolutionError(
+				"BINARY_NOT_FOUND",
+				`VULPI_CLI_BINARY points to "${envOverride}", which is a Windows batch script (.cmd/.bat). ` +
+					`Batch wrappers are rejected on Windows to prevent cmd.exe shell injection; point VULPI_CLI_BINARY to a native .exe binary instead.`,
+			);
+		}
 		if (!isRegularFile(fsImpl, envOverride)) {
 			throw new CliResolutionError(
 				"BINARY_NOT_FOUND",
@@ -294,13 +301,10 @@ export async function runCli(argv = [], options = {}) {
 	}
 
 	const spawnFn = options.spawnFn ?? spawn;
-	const needsWindowsBatchShell =
-		platform === "win32" && /\.(cmd|bat)$/i.test(resolved.binaryPath);
 	const child = spawnFn(resolved.binaryPath, argv, {
 		stdio: options.stdio ?? "inherit",
 		env,
 		windowsHide: false,
-		...(needsWindowsBatchShell ? { shell: true } : {}),
 	});
 
 	return await new Promise((resolve) => {

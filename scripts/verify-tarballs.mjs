@@ -539,65 +539,94 @@ try {
 		assert.match(unstaged.stderr, /not.*staged|VULPI_CLI_BINARY/i);
 	}
 
-	// 2. Stub binary via VULPI_CLI_BINARY
+	// 2. Stub binary via VULPI_CLI_BINARY (on win32, verify .cmd/.bat rejection + real .exe override)
 	const stubDir = path.join(tmpRoot, `stub-${manager}`);
 	const stubBin = createStubNativeBinary(stubDir);
-	const verRes = await runChecked(binPath, ["--version"], {
-		cwd: appDir,
-		env: { ...process.env, VULPI_CLI_BINARY: stubBin },
-	});
-	assert.match(verRes.stdout, /vulpi 0\.14\.0-stub/);
+	if (process.platform === "win32") {
+		const rejectedBatch = spawnSync(binPath, ["--version"], {
+			cwd: appDir,
+			encoding: "utf8",
+			shell: useWinBatchShell,
+			env: { ...process.env, VULPI_CLI_BINARY: stubBin },
+		});
+		assert.equal(rejectedBatch.status, 1, `[${manager}] win32 .cmd VULPI_CLI_BINARY must be rejected`);
+		assert.match(rejectedBatch.stderr, /batch/i);
 
-	const docRes = await runChecked(binPath, ["doctor", "--json"], {
-		cwd: appDir,
-		env: { ...process.env, VULPI_CLI_BINARY: stubBin },
-	});
-	assert.equal(JSON.parse(docRes.stdout).ok, true);
+		if (isHostStaged) {
+			const stagedExe = path.join(optPkgDir, "bin", "vulpi.exe");
+			const overrideExe = path.join(stubDir, "vulpi-override.exe");
+			fs.copyFileSync(stagedExe, overrideExe);
+			const verRes = await runChecked(binPath, ["--version"], {
+				cwd: appDir,
+				env: { ...process.env, VULPI_CLI_BINARY: overrideExe },
+			});
+			assert.match(verRes.stdout, /vulpi /);
 
-	const exit42 = spawnSync(binPath, ["--exit-code", "42"], {
-		cwd: appDir,
-		encoding: "utf8",
-		shell: useWinBatchShell,
-		env: { ...process.env, VULPI_CLI_BINARY: stubBin },
-	});
-	assert.equal(exit42.status, 42, `[${manager}] Exit code 42 must propagate`);
+			const cacheDir = path.join(tmpRoot, `cache-${manager}`);
+			const cacheTargetDir = path.join(cacheDir, hostSlug);
+			fs.mkdirSync(cacheTargetDir, { recursive: true });
+			const cachedBin = path.join(cacheTargetDir, "vulpi.exe");
+			fs.copyFileSync(stagedExe, cachedBin);
+			const cacheRes = await runChecked(binPath, ["--version"], {
+				cwd: appDir,
+				env: { ...process.env, VULPI_CLI_BINARY: "", VULPI_CACHE_DIR: cacheDir },
+			});
+			assert.match(cacheRes.stdout, /vulpi /);
 
-	const echoIo = spawnSync(binPath, ["--echo-stdin"], {
-		cwd: appDir,
-		input: "hello-vulpi",
-		encoding: "utf8",
-		shell: useWinBatchShell,
-		env: { ...process.env, VULPI_CLI_BINARY: stubBin },
-	});
-	assert.equal(echoIo.status, 0);
-	assert.equal(echoIo.stdout, "stdin:hello-vulpi");
-	assert.match(echoIo.stderr, /stderr:ok/);
+			// 4. Windows PowerShell shim check when available
+			const ps1Path = path.join(appDir, "node_modules", ".bin", "vulpi.ps1");
+			if (fs.existsSync(ps1Path) && commandExists("pwsh")) {
+				const psRes = await runChecked("pwsh", ["-NoProfile", "-File", ps1Path, "--version"], {
+					cwd: appDir,
+					env: { ...process.env, VULPI_CLI_BINARY: overrideExe },
+				});
+				assert.match(psRes.stdout, /vulpi /);
+			}
+		}
+	} else {
+		const verRes = await runChecked(binPath, ["--version"], {
+			cwd: appDir,
+			env: { ...process.env, VULPI_CLI_BINARY: stubBin },
+		});
+		assert.match(verRes.stdout, /vulpi 0\.14\.0-stub/);
 
-	// 3. Offline cache VULPI_CACHE_DIR check
-	const cacheDir = path.join(tmpRoot, `cache-${manager}`);
-	const cacheTargetDir = path.join(cacheDir, hostSlug);
-	fs.mkdirSync(cacheTargetDir, { recursive: true });
-	const cachedBin = path.join(cacheTargetDir, process.platform === "win32" ? "vulpi.exe" : "vulpi");
-	fs.copyFileSync(stubBin, cachedBin);
-	if (process.platform !== "win32") {
+		const docRes = await runChecked(binPath, ["doctor", "--json"], {
+			cwd: appDir,
+			env: { ...process.env, VULPI_CLI_BINARY: stubBin },
+		});
+		assert.equal(JSON.parse(docRes.stdout).ok, true);
+
+		const exit42 = spawnSync(binPath, ["--exit-code", "42"], {
+			cwd: appDir,
+			encoding: "utf8",
+			shell: useWinBatchShell,
+			env: { ...process.env, VULPI_CLI_BINARY: stubBin },
+		});
+		assert.equal(exit42.status, 42, `[${manager}] Exit code 42 must propagate`);
+
+		const echoIo = spawnSync(binPath, ["--echo-stdin"], {
+			cwd: appDir,
+			input: "hello-vulpi",
+			encoding: "utf8",
+			shell: useWinBatchShell,
+			env: { ...process.env, VULPI_CLI_BINARY: stubBin },
+		});
+		assert.equal(echoIo.status, 0);
+		assert.equal(echoIo.stdout, "stdin:hello-vulpi");
+		assert.match(echoIo.stderr, /stderr:ok/);
+
+		// 3. Offline cache VULPI_CACHE_DIR check
+		const cacheDir = path.join(tmpRoot, `cache-${manager}`);
+		const cacheTargetDir = path.join(cacheDir, hostSlug);
+		fs.mkdirSync(cacheTargetDir, { recursive: true });
+		const cachedBin = path.join(cacheTargetDir, "vulpi");
+		fs.copyFileSync(stubBin, cachedBin);
 		fs.chmodSync(cachedBin, 0o755);
 		const cacheRes = await runChecked(binPath, ["--version"], {
 			cwd: appDir,
 			env: { ...process.env, VULPI_CLI_BINARY: "", VULPI_CACHE_DIR: cacheDir },
 		});
 		assert.match(cacheRes.stdout, /vulpi 0\.14\.0-stub/);
-	}
-
-	// 4. Windows PowerShell shim check when available
-	if (process.platform === "win32") {
-		const ps1Path = path.join(appDir, "node_modules", ".bin", "vulpi.ps1");
-		if (fs.existsSync(ps1Path) && commandExists("pwsh")) {
-			const psRes = await runChecked("pwsh", ["-NoProfile", "-File", ps1Path, "--version"], {
-				cwd: appDir,
-				env: { ...process.env, VULPI_CLI_BINARY: stubBin },
-			});
-			assert.match(psRes.stdout, /vulpi 0\.14\.0-stub/);
-		}
 	}
 
 	// 5. Unix signal forwarding check (SIGTERM -> 128 + 15 = 143, SIGINT -> 128 + 2 = 130)
