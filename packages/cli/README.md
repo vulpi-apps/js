@@ -19,7 +19,11 @@
 
 ---
 
-`@vulpi-apps/cli` delivers the native [`vulpi`](https://github.com/vulpi-apps/vulpi) command-line tool through platform-specific `optionalDependencies` with **zero** `install`/`postinstall`/`prepare` lifecycle scripts. It works cleanly with `--ignore-scripts` across `npm`, `pnpm`, `yarn`, and `bun`, forwards stdio and POSIX signals (`128 + signal`), supports `VULPI_CLI_BINARY` / `VULPI_CACHE_DIR` overrides, and bundles offline Draft 2020-12 JSON Schemas.
+`@vulpi-apps/cli` delivers the native [`vulpi`](https://github.com/vulpi-apps/vulpi) command-line tool
+through platform-specific `optionalDependencies` with **zero** `install`/`postinstall`/`prepare`
+lifecycle scripts. It works cleanly with `--ignore-scripts` across `npm`, `pnpm`, `yarn`, and
+`bun`, forwards stdio and POSIX signals (`128 + signal`), supports `VULPI_CLI_BINARY` /
+`VULPI_CACHE_DIR` overrides, and bundles offline Draft 2020-12 JSON Schemas.
 
 ## Install
 
