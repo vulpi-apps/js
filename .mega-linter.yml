@@ -43,5 +43,8 @@ JSON_JSONLINT_DISABLE_ERRORS: true
 JSON_V8R_DISABLE_ERRORS: true
 YAML_V8R_DISABLE_ERRORS: true
 REPOSITORY_CHECKOV_DISABLE_ERRORS: true
+# Genuine false positive: DS162092 matches `@vulpi-apps/plugin-localhost` package/workspace
+# identifiers in tsconfig.json, package.json, package-lock.json, and release-npm.yml
+# (JSON files cannot carry inline DevSkim ignore comments).
 REPOSITORY_DEVSKIM_DISABLE_ERRORS: true
 REPOSITORY_TRIVY_DISABLE_ERRORS: true
