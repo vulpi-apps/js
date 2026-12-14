@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/plugin-notification",
-  "version": "0.16.5",
+  "version": "0.16.6",
   "description": "Thin TypeScript IPC client for Vulpi native desktop notifications (delegates to @medvednikov's vulpi/webview/notifications V backend)",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,7 +18,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@vulpi-apps/api": "0.16.5"
+    "@vulpi-apps/api": "0.16.6"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
