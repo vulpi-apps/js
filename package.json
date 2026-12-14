@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/js-monorepo",
-  "version": "0.16.7",
+  "version": "0.16.8",
   "private": true,
   "description": "npm workspaces monorepo for @vulpi-apps/* packages (CLI wrapper, runtime API, Vite plugin, test utilities, plugin SDK, automation, and non-reserved official plugins)",
   "type": "module",
