@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/plugin-http",
-  "version": "0.16.5",
+  "version": "0.16.6",
   "description": "Allowlisted HTTP(S) client IPC wrapper for Vulpi applications",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,7 +18,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@vulpi-apps/api": "0.16.5"
+    "@vulpi-apps/api": "0.16.6"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
