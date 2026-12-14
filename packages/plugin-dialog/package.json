@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/plugin-dialog",
-  "version": "0.16.7",
+  "version": "0.16.8",
   "description": "Thin TypeScript IPC client for Vulpi native file and message dialogs (delegates to @medvednikov's vulpi/webview/dialogs V backend)",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,7 +18,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@vulpi-apps/api": "0.16.7"
+    "@vulpi-apps/api": "0.16.8"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
