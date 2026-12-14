@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/plugin-power",
-  "version": "0.16.8",
+  "version": "0.16.9",
   "description": "Battery, AC status, and sleep/wake event IPC client for Vulpi applications",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,7 +18,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@vulpi-apps/api": "0.16.8"
+    "@vulpi-apps/api": "0.16.9"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
