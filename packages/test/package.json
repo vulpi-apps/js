@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/test",
-  "version": "0.16.6",
+  "version": "0.16.7",
   "description": "Mock bridge, IPC fixture harness, and capability/origin assertion helpers for testing Vulpi apps",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,7 +18,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@vulpi-apps/api": "0.16.6"
+    "@vulpi-apps/api": "0.16.7"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
