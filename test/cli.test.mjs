@@ -315,26 +315,40 @@ test("runCli forwards exit codes, signals on Unix (128+sig), and graceful termin
 			assert.equal(capturedSpawnOpts?.shell, undefined);
 		}
 
-		// Simulate win32 .cmd wrapper spawning with shell: true (avoids Node CVE-2024-27980 EINVAL)
-		{
-			const cmdBin = path.join(tmpDir, "vulpi.cmd");
-			fs.writeFileSync(cmdBin, "@echo off\r\n");
-			const proc = new EventEmitter();
-			const child = new EventEmitter();
-			child.kill = () => true;
-			let capturedSpawnOpts = null;
-			const runPromise = runCli(["--version"], {
+		// Reject win32 .cmd/.bat VULPI_CLI_BINARY overrides to prevent cmd.exe shell injection (M-6)
+		for (const ext of ["cmd", "bat", "CMD", "BAT"]) {
+			const batchBin = path.join(tmpDir, `vulpi.${ext}`);
+			fs.writeFileSync(batchBin, "@echo off\r\n");
+			assert.throws(
+				() =>
+					resolveBinaryPath({
+						platform: "win32",
+						env: { VULPI_CLI_BINARY: batchBin },
+					}),
+				(err) =>
+					err instanceof CliResolutionError &&
+					err.code === "BINARY_NOT_FOUND" &&
+					err.message.includes("batch"),
+			);
+			let spawnCalled = false;
+			let errOut = "";
+			const code = await runCli(["--version"], {
 				platform: "win32",
-				env: { VULPI_CLI_BINARY: cmdBin },
-				proc,
-				spawnFn: (_bin, _args, opts) => {
-					capturedSpawnOpts = opts;
-					queueMicrotask(() => child.emit("exit", 0, null));
-					return child;
+				env: { VULPI_CLI_BINARY: batchBin },
+				stderr: {
+					write(chunk) {
+						errOut += String(chunk);
+						return true;
+					},
+				},
+				spawnFn: () => {
+					spawnCalled = true;
+					return new EventEmitter();
 				},
 			});
-			assert.equal(await runPromise, 0);
-			assert.equal(capturedSpawnOpts?.shell, true);
+			assert.equal(code, 1);
+			assert.equal(spawnCalled, false);
+			assert.match(errOut, /batch/i);
 		}
 
 		// Simulate null exit code on win32 -> falls back to 1
