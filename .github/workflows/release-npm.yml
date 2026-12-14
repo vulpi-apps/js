@@ -95,12 +95,15 @@ jobs:
       - name: Publish packages with OIDC Trusted Publishing and provenance
         env:
           IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          IS_MAIN_DISPATCH: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           echo "npm version: $(npm --version)"
           publish_flags=(--access public)
-          if [ "$DRY_RUN" = "true" ] || [ "$IS_TAG" != "true" ]; then
+          is_dry_run="false"
+          if [ "$DRY_RUN" = "true" ] || { [ "$IS_TAG" != "true" ] && [ "$IS_MAIN_DISPATCH" != "true" ]; }; then
             publish_flags+=(--dry-run)
+            is_dry_run="true"
           else
             publish_flags+=(--provenance)
           fi
@@ -139,8 +142,35 @@ jobs:
             "vulpi-apps-plugin-sidecar-${ver}.tgz"
             "vulpi-apps-sdk-${ver}.tgz"
           )
+          registry_base="https://registry.npmjs.org"
+          published_specs=()
           for name in "${ordered[@]}"; do
             tgz="./release-tarballs/${name}"
+            pkg_spec="$(tar -xOzf "$tgz" package/package.json | node -e "const p=JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(p.name + '/' + p.version);")"
+            published_specs+=("$pkg_spec")
+            if [ "$is_dry_run" = "false" ] && curl -fsS -o /dev/null "${registry_base}/${pkg_spec}"; then
+              echo "Skipping ${pkg_spec} (already published on npm)"
+              continue
+            fi
             echo "Publishing $tgz (${publish_flags[*]})"
             npm publish "$tgz" "${publish_flags[@]}"
           done
+          if [ "$is_dry_run" = "false" ]; then
+            echo "Verifying all ${#published_specs[@]} published packages are live on registry.npmjs.org..."
+            for attempt in $(seq 1 24); do
+              missing=()
+              for spec in "${published_specs[@]}"; do
+                if ! curl -fsS -o /dev/null "${registry_base}/${spec}"; then
+                  missing+=("$spec")
+                fi
+              done
+              if [ "${#missing[@]}" -eq 0 ]; then
+                echo "Verified all ${#published_specs[@]} packages are live on npm."
+                exit 0
+              fi
+              echo "Attempt ${attempt}/24: waiting for ${#missing[@]} package(s): ${missing[*]}"
+              sleep 5
+            done
+            echo "ERROR: Timed out waiting for npm availability of: ${missing[*]}" >&2
+            exit 1
+          fi
