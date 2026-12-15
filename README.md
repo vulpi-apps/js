@@ -13,6 +13,7 @@ Zero-postinstall CLI distribution, canonical TypeScript runtime SDK, Vite plugin
   <a href="https://www.npmjs.com/package/@vulpi-apps/cli"><img src="https://img.shields.io/npm/v/@vulpi-apps/cli?style=flat-square&label=npm%20%40vulpi-apps%2Fcli&color=CB3837" alt="npm @vulpi-apps/cli" /></a>
   <a href="https://github.com/vulpi-apps/vulpi/releases/latest"><img src="https://img.shields.io/github/v/release/vulpi-apps/vulpi?style=flat-square&color=E67E22" alt="Vulpi release" /></a>
   <a href="https://vulpi-apps.github.io/docs/security/"><img src="https://img.shields.io/badge/OIDC-Provenance-2EA44F?style=flat-square" alt="OIDC Provenance" /></a>
+  <a href="https://securityscorecards.dev/viewer/?uri=github.com/vulpi-apps/js"><img src="https://img.shields.io/ossf-scorecard/github.com/vulpi-apps/js?style=flat-square&label=OpenSSF%20Scorecard" alt="OpenSSF Scorecard" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2EA44F?style=flat-square" alt="License MIT" /></a>
   <a href="https://vulpi-apps.github.io/docs/"><img src="https://img.shields.io/badge/docs-vulpi--apps.github.io-E67E22?style=flat-square" alt="Docs" /></a>
 </p>
