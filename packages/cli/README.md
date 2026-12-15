@@ -40,10 +40,30 @@ npx vulpi doctor
 # Launch live development with HMR
 npx vulpi dev
 
-# Build and bundle a release application
+# Launch mobile QR dev server (builds APK / Simulator .app / IPA & prints terminal QR code)
+npx vulpi dev --target android
+npx vulpi dev --target ios-sim --devtools
+npx vulpi dev --target ios --host 192.168.1.42 --port 8787 --no-qr
+
+# Build and bundle a release application (desktop or mobile)
 npx vulpi build
 npx vulpi bundle
+
+# Mobile builds and packages (Android APK/AAB, iOS Simulator .app, iOS IPA)
+npx vulpi build --target android
+npx vulpi build --target ios-sim
+npx vulpi build --target ios
+npx vulpi bundle --format apk
+npx vulpi bundle --format aab
+npx vulpi bundle --format ios-app
+npx vulpi bundle --format ipa
 ```
+
+## Supported Targets & Formats
+
+- `--target`: `linux`, `macos`, `windows`, `android`, `ios`, `ios-sim`
+- `--format`: `bundle`, `deb`, `appimage`, `rpm`, `tar.gz`, `app`, `dmg`, `pkg`, `windows`, `nsis`, `msi`, `apk`, `aab`, `ios-app`, `ipa`
+- `vulpi dev --target <android|ios|ios-sim>` starts a LAN HTTP install server, serves `/install`, `/status.json`, `/app.apk`, `/app.ipa`, and `/manifest.plist`, and renders a terminal QR code (disable with `--no-qr`, override bind/advertise address with `--host` and `--port`, inspect deterministically with `--json`).
 
 ---
 

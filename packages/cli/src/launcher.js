@@ -9,6 +9,51 @@ const cliPackageJson = JSON.parse(
 );
 export const CLI_VERSION = String(cliPackageJson.version);
 
+/** Supported `--target` values for `vulpi build` and `vulpi dev`. */
+export const VULPI_BUILD_TARGETS = Object.freeze([
+	"linux",
+	"macos",
+	"windows",
+	"android",
+	"ios",
+	"ios-sim",
+]);
+
+/** Mobile `--target` values supporting QR-code `vulpi dev` and mobile packaging. */
+export const VULPI_MOBILE_TARGETS = Object.freeze(["android", "ios", "ios-sim"]);
+
+/** Supported `--format` values for `vulpi bundle` and `vulpi package`. */
+export const VULPI_BUNDLE_FORMATS = Object.freeze([
+	"bundle",
+	"deb",
+	"appimage",
+	"rpm",
+	"tar.gz",
+	"app",
+	"dmg",
+	"pkg",
+	"windows",
+	"nsis",
+	"msi",
+	"apk",
+	"aab",
+	"ios-app",
+	"ipa",
+]);
+
+/** Mobile `--format` values for `vulpi bundle` and `vulpi package`. */
+export const VULPI_MOBILE_BUNDLE_FORMATS = Object.freeze(["apk", "aab", "ios-app", "ipa"]);
+
+/** Returns `true` if `target` is a mobile `--target` (`android`, `ios`, or `ios-sim`). */
+export function isMobileTarget(target) {
+	return typeof target === "string" && VULPI_MOBILE_TARGETS.includes(target);
+}
+
+/** Returns `true` if `format` is a mobile `--format` (`apk`, `aab`, `ios-app`, or `ipa`). */
+export function isMobileBundleFormat(format) {
+	return typeof format === "string" && VULPI_MOBILE_BUNDLE_FORMATS.includes(format);
+}
+
 export const TARGET_MAP = Object.freeze({
 	"linux:x64:glibc": {
 		packageName: "@vulpi-apps/cli-linux-x64",

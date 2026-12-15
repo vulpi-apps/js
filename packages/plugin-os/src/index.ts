@@ -1,7 +1,7 @@
-import { invoke, VulpiError } from "@vulpi-apps/api";
+import { invoke, VulpiError, type VulpiPlatform } from "@vulpi-apps/api";
 
 export interface OsInfo {
-	os_name: string;
+	os_name: VulpiPlatform;
 	arch: string;
 	hostname: string;
 	home_dir: string;

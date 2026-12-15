@@ -14,13 +14,25 @@ import {
 	decodeBinaryEnvelope,
 	discoverCapabilities,
 	encodeBinaryEnvelope,
+	getBridgeTransport,
 	getCurrentWindow,
 	getRendererCapabilities,
 	grants,
+	hasAndroidBridge,
 	hasCapability,
 	invoke,
 	invokeBinary,
+	isMobilePlatform,
 	listGrants,
+	MOBILE_LIFECYCLE_EVENTS,
+	onMobileCreate,
+	onMobileDestroy,
+	onMobileLifecycle,
+	onMobileLowMemory,
+	onMobilePause,
+	onMobileResume,
+	onMobileStart,
+	onMobileStop,
 	paths,
 	registerAssetUrl,
 	revokeAssetUrl,
@@ -327,6 +339,121 @@ test("convertFileSrc, registerAssetUrl/revokeAssetUrl, paths, and grants namespa
 		assert.equal(listed.length, 1);
 		assert.equal(listed[0].id, "g-1");
 		assert.equal(await revokeGrant("g-1"), true);
+	} finally {
+		uninstall();
+	}
+});
+
+test("mobile platform detection, Android bridge transport inspection, and mobile lifecycle event helpers", async () => {
+	assert.equal(isMobilePlatform("android"), true);
+	assert.equal(isMobilePlatform("ios"), true);
+	assert.equal(isMobilePlatform("linux"), false);
+	assert.equal(isMobilePlatform("macos"), false);
+	assert.equal(isMobilePlatform("windows"), false);
+	assert.equal(isMobilePlatform(undefined), false);
+
+	assert.deepEqual(MOBILE_LIFECYCLE_EVENTS, {
+		CREATE: "mobile:create",
+		START: "mobile:start",
+		RESUME: "mobile:resume",
+		PAUSE: "mobile:pause",
+		STOP: "mobile:stop",
+		DESTROY: "mobile:destroy",
+		LOW_MEMORY: "mobile:low_memory",
+	});
+
+	assert.equal(getBridgeTransport(), "none");
+	assert.equal(hasAndroidBridge(), false);
+
+	// Android fallback transport: window.vulpiAndroid.postMessage without webkit.messageHandlers.vulpi
+	globalThis.window = {
+		vulpiAndroid: {
+			postMessage: () => {},
+		},
+	};
+	try {
+		assert.equal(hasAndroidBridge(), true);
+		assert.equal(getBridgeTransport(), "android");
+	} finally {
+		delete globalThis.window;
+	}
+
+	// WebKit transport (iOS / macOS / Linux) takes precedence over fallback
+	globalThis.window = {
+		webkit: {
+			messageHandlers: {
+				vulpi: { postMessage: () => {} },
+			},
+		},
+		vulpiAndroid: {
+			postMessage: () => {},
+		},
+	};
+	try {
+		assert.equal(getBridgeTransport(), "webkit");
+	} finally {
+		delete globalThis.window;
+	}
+
+	const mock = createMockBridge({
+		"app.info": () =>
+			JSON.stringify({
+				name: "pocket-app",
+				version: "0.17.0",
+				platform: "android",
+				arch: "arm64",
+				webview_engine: "Android WebView",
+			}),
+	});
+	const uninstall = mock.install();
+	try {
+		assert.equal(getBridgeTransport(), "custom");
+		const info = await app.info();
+		assert.equal(isMobilePlatform(info.platform), true);
+		assert.equal(info.webview_engine, "Android WebView");
+
+		const events = [];
+		const unsubs = [
+			onMobileCreate((ev) => events.push(ev)),
+			onMobileStart((ev) => events.push(ev)),
+			onMobileResume((ev) => events.push(ev)),
+			onMobilePause((ev) => events.push(ev)),
+			onMobileStop((ev) => events.push(ev)),
+			onMobileLowMemory((ev) => events.push(ev)),
+			onMobileDestroy((ev) => events.push(ev)),
+		];
+
+		// Native V WebviewBackend emits `'{"event":"on_pause"}'` JSON strings
+		await mock.emit("mobile:create", '{"event":"on_create"}');
+		await mock.emit("mobile:start", '{"event":"on_start"}');
+		await mock.emit("mobile:resume", { event: "on_resume" });
+		await mock.emit("mobile:pause", '{"event":"on_pause"}');
+		await mock.emit("mobile:stop", '{"event":"on_stop"}');
+		await mock.emit("mobile:low_memory", undefined);
+		await mock.emit("mobile:destroy", '{"event":"on_destroy"}');
+
+		assert.deepEqual(events, [
+			{ name: "mobile:create", event: "on_create" },
+			{ name: "mobile:start", event: "on_start" },
+			{ name: "mobile:resume", event: "on_resume" },
+			{ name: "mobile:pause", event: "on_pause" },
+			{ name: "mobile:stop", event: "on_stop" },
+			{ name: "mobile:low_memory", event: "on_low_memory" },
+			{ name: "mobile:destroy", event: "on_destroy" },
+		]);
+
+		for (const off of unsubs) off();
+		await mock.emit("mobile:pause", '{"event":"on_pause"}');
+		assert.equal(events.length, 7);
+
+		assert.throws(
+			() => onMobileLifecycle("mobile:invalid", () => {}),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
+		assert.throws(
+			() => onMobilePause(null),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
 	} finally {
 		uninstall();
 	}

@@ -2,14 +2,21 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   Channel,
+  MOBILE_LIFECYCLE_EVENTS,
   VulpiError,
   createChannel,
   createMockBridge,
   emit,
   getBridge,
+  getBridgeTransport,
+  hasAndroidBridge,
   invoke,
   isBridgeAvailable,
+  isMobilePlatform,
   listen,
+  onMobileLowMemory,
+  onMobilePause,
+  onMobileResume,
 } from "@vulpi-apps/sdk";
 
 function cleanGlobal() {
@@ -328,6 +335,38 @@ test("window.__vulpi__ shape is honoured directly (browser-style)", async () => 
   try {
     assert.equal(await invoke("greet", "vulpi"), "hi vulpi");
   } finally {
+    cleanGlobal();
+  }
+});
+
+test("@vulpi-apps/sdk re-exports mobile platform and lifecycle helpers", async () => {
+  cleanGlobal();
+  assert.equal(isMobilePlatform("android"), true);
+  assert.equal(isMobilePlatform("ios"), true);
+  assert.equal(hasAndroidBridge(), false);
+  assert.equal(getBridgeTransport(), "none");
+  assert.equal(MOBILE_LIFECYCLE_EVENTS.PAUSE, "mobile:pause");
+
+  const mock = createMockBridge();
+  const uninstall = mock.install();
+  try {
+    const seen = [];
+    const off1 = onMobilePause((ev) => seen.push(ev));
+    const off2 = onMobileResume((ev) => seen.push(ev));
+    const off3 = onMobileLowMemory((ev) => seen.push(ev));
+    await mock.emit("mobile:pause", '{"event":"on_pause"}');
+    await mock.emit("mobile:resume", '{"event":"on_resume"}');
+    await mock.emit("mobile:low_memory", '{"event":"on_low_memory"}');
+    assert.deepEqual(seen, [
+      { name: "mobile:pause", event: "on_pause" },
+      { name: "mobile:resume", event: "on_resume" },
+      { name: "mobile:low_memory", event: "on_low_memory" },
+    ]);
+    off1();
+    off2();
+    off3();
+  } finally {
+    uninstall();
     cleanGlobal();
   }
 });

@@ -4,6 +4,32 @@ import path from "node:path";
 
 export const CLI_VERSION: string;
 
+export type VulpiMobileTarget = "android" | "ios" | "ios-sim";
+export type VulpiBuildTarget = "linux" | "macos" | "windows" | VulpiMobileTarget;
+
+export type VulpiMobileBundleFormat = "apk" | "aab" | "ios-app" | "ipa";
+export type VulpiBundleFormat =
+	| "bundle"
+	| "deb"
+	| "appimage"
+	| "rpm"
+	| "tar.gz"
+	| "app"
+	| "dmg"
+	| "pkg"
+	| "windows"
+	| "nsis"
+	| "msi"
+	| VulpiMobileBundleFormat;
+
+export const VULPI_BUILD_TARGETS: readonly VulpiBuildTarget[];
+export const VULPI_MOBILE_TARGETS: readonly VulpiMobileTarget[];
+export const VULPI_BUNDLE_FORMATS: readonly VulpiBundleFormat[];
+export const VULPI_MOBILE_BUNDLE_FORMATS: readonly VulpiMobileBundleFormat[];
+
+export function isMobileTarget(target: string): target is VulpiMobileTarget;
+export function isMobileBundleFormat(format: string): format is VulpiMobileBundleFormat;
+
 export interface CliTargetSpec {
 	packageName: string;
 	slug: string;

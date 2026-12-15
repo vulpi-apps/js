@@ -194,6 +194,21 @@ test("os.info accepts a bridge that already returns an object", withMock(
   },
 ));
 
+test("os.info supports mobile os_name values (android and ios)", async () => {
+  await withMock(
+    { "os.info": () => JSON.stringify({ os_name: "android", arch: "arm64", hostname: "localhost", home_dir: "/data/user/0/dev.vulpi.app/files", temp_dir: "/data/local/tmp" }) },
+    async () => {
+      assert.equal((await os.info()).os_name, "android");
+    },
+  )();
+  await withMock(
+    { "os.info": () => JSON.stringify({ os_name: "ios", arch: "arm64", hostname: "iPhone", home_dir: "/var/mobile/Containers/Data/Application/123", temp_dir: "/tmp" }) },
+    async () => {
+      assert.equal((await os.info()).os_name, "ios");
+    },
+  )();
+});
+
 test("storage.get invokes storage.get with the bare key payload", withMock(nativeLikeHandlers(), async (mock) => {
   assert.equal(await storage.get("theme"), "value-of:theme");
   assert.equal(await storageGet("lang"), "value-of:lang");

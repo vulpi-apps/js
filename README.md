@@ -44,7 +44,7 @@ Zero-postinstall CLI distribution, canonical TypeScript runtime SDK, Vite plugin
 
 | Package                                                                       | Role                                                                                                                                                                                           |
 | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`@vulpi-apps/cli`](packages/cli/README.md)                                   | Zero-lifecycle-script `vulpi` launcher resolving OS/arch/libc (`glibc` vs `musl`), `VULPI_CLI_BINARY`, and `VULPI_CACHE_DIR`, forwarding stdio, POSIX signals (`128 + signal`), and exit codes |
+| [`@vulpi-apps/cli`](packages/cli/README.md)                                   | Zero-lifecycle-script `vulpi` launcher resolving OS/arch/libc (`glibc` vs `musl`), `VULPI_CLI_BINARY`, and `VULPI_CACHE_DIR`, forwarding stdio, POSIX signals (`128 + signal`), and exit codes; supports desktop & mobile `--target` (`android`, `ios`, `ios-sim`), `--format` (`apk`, `aab`, `ios-app`, `ipa`), and QR `vulpi dev` |
 | [`@vulpi-apps/cli-linux-x64`](packages/cli-linux-x64/README.md)               | Internal prebuilt native Linux x64 (`glibc`) binary                                                                                                                                            |
 | [`@vulpi-apps/cli-linux-arm64`](packages/cli-linux-arm64/README.md)           | Internal prebuilt native Linux arm64 (`glibc`) binary                                                                                                                                          |
 | [`@vulpi-apps/cli-linux-x64-musl`](packages/cli-linux-x64-musl/README.md)     | Internal prebuilt native Linux x64 (`musl`) binary                                                                                                                                             |
@@ -57,7 +57,7 @@ Zero-postinstall CLI distribution, canonical TypeScript runtime SDK, Vite plugin
 
 | Package                                                     | Role                                                                                                                                                                                                                                                                                                                            |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`@vulpi-apps/api`](packages/api/README.md)                 | Canonical runtime SDK over `window.__vulpi__` (`invoke`, `cancel`, `invokeBinary`, `listen`, `emit`, streaming `Channel` with credit acks & `AbortSignal`, `convertFileSrc` / `asset.*`, `paths`, `grants`, `clipboard`, `secureStorage`, `windowBounds`, `Window` & `App` APIs, capability & renderer discovery, `VulpiError`) |
+| [`@vulpi-apps/api`](packages/api/README.md)                 | Canonical runtime SDK over `window.__vulpi__` (including Android `vulpiAndroid` fallback awareness, `isMobilePlatform`, and `mobile:pause`/`mobile:resume`/`mobile:low_memory` helpers, `invoke`, `cancel`, `invokeBinary`, `listen`, `emit`, streaming `Channel` with credit acks & `AbortSignal`, `convertFileSrc` / `asset.*`, `paths`, `grants`, `clipboard`, `secureStorage`, `windowBounds`, `Window` & `App` APIs, capability & renderer discovery, `VulpiError`) |
 | [`@vulpi-apps/window`](packages/window/README.md)           | Full native window, monitor, fullscreen, geometry, DevTools, main-webview `onDragDropEvent`, and `window:moved`/`window:resized` event bindings (`window.*` & `file_drop.*` IPC commands)                                                                                                                                       |
 | [`@vulpi-apps/sdk`](packages/sdk/README.md)                 | Compatibility re-export of `@vulpi-apps/api`, `@vulpi-apps/window`, `@vulpi-apps/test`, and plugin clients (including `./fs`, `./log`, `./os`, `./storage`, `./i18n`, `./http`, `./window`, `./opener`, `./idle`, `./menu`, `./dialog`, `./notification`, `./sidecar` subpaths)                                                 |
 | [`@vulpi-apps/vite-plugin`](packages/vite-plugin/README.md) | Vite plugin coordinating `vulpi dev` HMR URL discovery, `vulpi build` asset manifest emission (`vulpi-assets-manifest.json`), custom elements/Web Workers passthrough, and TypeScript IPC bindings codegen hooks                                                                                                                |
@@ -122,6 +122,28 @@ for await (const chunk of stream) {
 }
 
 await invokeBinary("upload.bin", new Uint8Array([1, 2, 3]), "application/octet-stream");
+```
+
+### Mobile CLI & Lifecycle Support (`v0.17.0`)
+
+```bash
+# Build & package for Android / iOS / iOS Simulator
+npx vulpi build --target android
+npx vulpi build --target ios-sim
+npx vulpi bundle --format apk
+npx vulpi bundle --format ipa
+
+# Start LAN install server + terminal QR code for device/simulator testing
+npx vulpi dev --target android
+npx vulpi dev --target ios-sim
+```
+
+```ts
+import { onMobileLowMemory, onMobilePause, onMobileResume } from "@vulpi-apps/api";
+
+onMobilePause(() => console.log("App moved to background"));
+onMobileResume(() => console.log("App returned to foreground"));
+onMobileLowMemory(() => console.warn("Release non-essential caches"));
 ```
 
 ## Development & Verification

@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/vite-plugin",
-  "version": "0.16.10",
+  "version": "0.17.0",
   "description": "Vite plugin coordinating vulpi dev HMR URL, vulpi build asset manifests, and TS bindings codegen",
   "type": "module",
   "main": "./dist/index.js",
