@@ -9,10 +9,16 @@ import {
 	CLI_VERSION,
 	CliResolutionError,
 	detectLibc,
+	isMobileBundleFormat,
+	isMobileTarget,
 	resolveBinaryPath,
 	resolveTargetSpec,
 	runCli,
 	signalExitCode,
+	VULPI_BUILD_TARGETS,
+	VULPI_BUNDLE_FORMATS,
+	VULPI_MOBILE_BUNDLE_FORMATS,
+	VULPI_MOBILE_TARGETS,
 } from "@vulpi-apps/cli";
 import { bumpWorkspaceVersion, normalizeVersion } from "../scripts/bump-version.mjs";
 import { parseSha256Sums, resolveReleaseTag, stageBinary } from "../scripts/stage-cli-binaries.mjs";
@@ -563,4 +569,39 @@ test("resolveReleaseTag handles exact tags, latest, and auto fallback without ha
 		},
 	});
 	assert.equal(autoFallback, "v1.0.0");
+});
+
+test("@vulpi-apps/cli exports mobile targets/formats and synced mobile config schema", () => {
+	assert.deepEqual(VULPI_MOBILE_TARGETS, ["android", "ios", "ios-sim"]);
+	assert.deepEqual(VULPI_BUILD_TARGETS, ["linux", "macos", "windows", "android", "ios", "ios-sim"]);
+	assert.deepEqual(VULPI_MOBILE_BUNDLE_FORMATS, ["apk", "aab", "ios-app", "ipa"]);
+	for (const fmt of VULPI_MOBILE_BUNDLE_FORMATS) {
+		assert.ok(VULPI_BUNDLE_FORMATS.includes(fmt), `Missing format ${fmt}`);
+		assert.equal(isMobileBundleFormat(fmt), true);
+	}
+	assert.equal(isMobileBundleFormat("deb"), false);
+	assert.equal(isMobileTarget("android"), true);
+	assert.equal(isMobileTarget("ios"), true);
+	assert.equal(isMobileTarget("ios-sim"), true);
+	assert.equal(isMobileTarget("linux"), false);
+
+	const rootRequire = createRequire(import.meta.url);
+	const configSchemaPath = rootRequire.resolve("@vulpi-apps/cli/schemas/v1/vulpi.config.schema.json");
+	const configSchema = JSON.parse(fs.readFileSync(configSchemaPath, "utf8"));
+	assert.deepEqual(
+		configSchema.properties.build.properties.target.enum,
+		["linux", "macos", "windows", "android", "ios", "ios-sim"],
+	);
+	const bundleFormats = configSchema.$defs.bundleConfig.properties.formats.items.enum;
+	for (const fmt of ["apk", "aab", "ios-app", "ipa"]) {
+		assert.ok(bundleFormats.includes(fmt), `Schema bundleConfig.formats missing ${fmt}`);
+	}
+	const resourceOs = configSchema.$defs.resourceEntry.properties.os.items.enum;
+	assert.ok(resourceOs.includes("android"));
+	assert.ok(resourceOs.includes("ios"));
+	assert.deepEqual(
+		configSchema.properties.mobile.properties.android.properties.abis.items.enum,
+		["arm64-v8a", "armeabi-v7a", "x86_64", "x86"],
+	);
+	assert.equal(configSchema.properties.mobile.properties.android.properties.permissions.type, "array");
 });

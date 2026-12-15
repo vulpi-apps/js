@@ -20,7 +20,7 @@ export interface MonitorInfo {
 	is_primary: boolean;
 }
 
-export type GdkBackend = "x11" | "wayland" | "macos" | "windows" | string;
+export type GdkBackend = "x11" | "wayland" | "macos" | "windows" | "android" | "ios" | (string & {});
 
 export type DragDropEventKind = "enter" | "over" | "drop" | "leave";
 

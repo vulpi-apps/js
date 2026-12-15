@@ -145,7 +145,7 @@
         },
         "target": {
           "type": "string",
-          "enum": ["linux", "macos", "windows"]
+          "enum": ["linux", "macos", "windows", "android", "ios", "ios-sim"]
         }
       }
     },
@@ -490,6 +490,24 @@
             },
             "application_id": {
               "$ref": "#/$defs/appId"
+            },
+            "abis": {
+              "type": "array",
+              "default": ["arm64-v8a"],
+              "description": "Target Android ABIs compiled into `lib/<abi>/libvulpi_app.so`.",
+              "items": {
+                "type": "string",
+                "enum": ["arm64-v8a", "armeabi-v7a", "x86_64", "x86"]
+              }
+            },
+            "permissions": {
+              "type": "array",
+              "default": [],
+              "description": "Additional Android `<uses-permission>` entries beyond `android.permission.INTERNET`.",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           }
         }
@@ -784,7 +802,11 @@
               "pkg",
               "windows",
               "nsis",
-              "msi"
+              "msi",
+              "apk",
+              "aab",
+              "ios-app",
+              "ipa"
             ]
           }
         },
@@ -854,6 +876,106 @@
           "type": "integer",
           "minimum": 0,
           "description": "Fixed Unix mtime override (`SOURCE_DATE_EPOCH`) for reproducible archives."
+        },
+        "resources": {
+          "description": "Declarative production resources staged into platform-native bundle resource directories (Linux `usr/lib/<app>/resources` or `resources/`, macOS `Contents/Resources/`, Windows `resources/`). Accepts an array of relative paths, structured resource objects, or a `src -> dst` map.",
+          "oneOf": [
+            {
+              "type": "array",
+              "default": [],
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "$ref": "#/$defs/resourceEntry"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          ]
+        },
+        "info_plist_merge": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Relative path to a custom macOS `.plist` XML file merged into the generated `Info.plist`."
+        },
+        "info_plist_extra": {
+          "type": "object",
+          "description": "Additional macOS `Info.plist` key/value overrides merged into the generated `Info.plist`.",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          }
+        },
+        "minimum_system_version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "macOS `LSMinimumSystemVersion` (e.g. `12.0`)."
+        },
+        "copyright": {
+          "type": "string",
+          "description": "macOS `NSHumanReadableCopyright` string."
+        },
+        "adhoc_sign": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable ad-hoc macOS code signing (`codesign --force --deep --sign -`) when `codesign_identity` is unset."
+        }
+      }
+    },
+    "resourceEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["src"],
+      "properties": {
+        "src": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Relative source file or directory path inside the project."
+        },
+        "dst": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional relative destination path inside the bundle resources directory (defaults to `src`)."
+        },
+        "os": {
+          "type": "array",
+          "default": [],
+          "description": "Optional target OS filter.",
+          "items": {
+            "type": "string",
+            "enum": ["linux", "macos", "darwin", "windows", "android", "ios"]
+          }
+        },
+        "arch": {
+          "type": "array",
+          "default": [],
+          "description": "Optional target architecture filter.",
+          "items": {
+            "type": "string",
+            "enum": ["x86_64", "amd64", "x64", "aarch64", "arm64", "universal"]
+          }
+        },
+        "executable": {
+          "type": "boolean",
+          "default": false,
+          "description": "Force executable permissions (`0755`) on POSIX when staging this resource."
         }
       }
     },
