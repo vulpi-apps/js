@@ -661,6 +661,7 @@ void asyncConfig;
 				"--moduleResolution",
 				"NodeNext",
 				"--skipLibCheck",
+				"--ignoreConfig",
 				checkFile,
 			],
 			{ cwd: ROOT, encoding: "utf8", shell: process.platform === "win32" },
