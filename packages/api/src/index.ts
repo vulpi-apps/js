@@ -947,7 +947,13 @@ export function createStreamChannel<TPayload = unknown>(
 }
 
 export * from "./window.js";
+export * from "./mobile.js";
+export * from "./permissions.js";
+export * from "./haptics.js";
+export * from "./share.js";
+export * from "./biometrics.js";
 import { getCurrentWindow } from "./window.js";
+import type { VulpiMobilePlatform } from "./mobile.js";
 
 export type VulpiPlatform =
 	| "linux"
@@ -958,8 +964,6 @@ export type VulpiPlatform =
 	| "unknown"
 	| (string & {});
 
-export type VulpiMobilePlatform = "android" | "ios";
-
 export type VulpiWebviewEngine =
 	| "WebKitGTK"
 	| "WebKitGTK 4.1"
@@ -969,136 +973,12 @@ export type VulpiWebviewEngine =
 	| "MockRenderer"
 	| (string & {});
 
-export function isMobilePlatform(platform?: string | null): platform is VulpiMobilePlatform {
-	return platform === "android" || platform === "ios";
-}
-
 export interface AppInfo {
 	name: string;
 	version: string;
-	platform?: VulpiPlatform;
+	platform?: VulpiPlatform | VulpiMobilePlatform;
 	arch?: string;
 	webview_engine?: VulpiWebviewEngine;
-}
-
-export const MOBILE_LIFECYCLE_EVENTS = Object.freeze({
-	CREATE: "mobile:create",
-	START: "mobile:start",
-	RESUME: "mobile:resume",
-	PAUSE: "mobile:pause",
-	STOP: "mobile:stop",
-	DESTROY: "mobile:destroy",
-	LOW_MEMORY: "mobile:low_memory",
-} as const);
-
-export type MobileLifecycleEventName =
-	(typeof MOBILE_LIFECYCLE_EVENTS)[keyof typeof MOBILE_LIFECYCLE_EVENTS];
-
-export type MobileLifecyclePhase =
-	| "on_create"
-	| "on_start"
-	| "on_resume"
-	| "on_pause"
-	| "on_stop"
-	| "on_destroy"
-	| "on_low_memory"
-	| (string & {});
-
-export interface MobileLifecycleEvent {
-	name: MobileLifecycleEventName;
-	event: MobileLifecyclePhase;
-}
-
-const DEFAULT_PHASE_BY_EVENT: Record<MobileLifecycleEventName, MobileLifecyclePhase> = {
-	"mobile:create": "on_create",
-	"mobile:start": "on_start",
-	"mobile:resume": "on_resume",
-	"mobile:pause": "on_pause",
-	"mobile:stop": "on_stop",
-	"mobile:destroy": "on_destroy",
-	"mobile:low_memory": "on_low_memory",
-};
-
-const VALID_MOBILE_LIFECYCLE_EVENTS = new Set<string>(Object.values(MOBILE_LIFECYCLE_EVENTS));
-
-function normalizeMobileLifecyclePayload(
-	name: MobileLifecycleEventName,
-	raw: unknown,
-): MobileLifecycleEvent {
-	const fallback = DEFAULT_PHASE_BY_EVENT[name];
-	if (typeof raw === "string") {
-		const trimmed = raw.trim();
-		if (trimmed.startsWith("{")) {
-			try {
-				const parsed = JSON.parse(trimmed) as { event?: unknown };
-				if (typeof parsed.event === "string" && parsed.event.length > 0) {
-					return { name, event: parsed.event as MobileLifecyclePhase };
-				}
-			} catch {
-				// Fall through to raw string / default handling
-			}
-		} else if (trimmed.length > 0) {
-			return { name, event: trimmed as MobileLifecyclePhase };
-		}
-	} else if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
-		const obj = raw as { event?: unknown };
-		if (typeof obj.event === "string" && obj.event.length > 0) {
-			return { name, event: obj.event as MobileLifecyclePhase };
-		}
-	}
-	return { name, event: fallback };
-}
-
-/**
- * Subscribes to a canonical mobile Activity / UIApplication lifecycle event
- * emitted by `vulpi.runtime.WebviewBackend` (`mobile:create`, `mobile:start`,
- * `mobile:resume`, `mobile:pause`, `mobile:stop`, `mobile:destroy`,
- * `mobile:low_memory`).
- */
-export function onMobileLifecycle(
-	event: MobileLifecycleEventName,
-	handler: VulpiHandler<MobileLifecycleEvent>,
-): Unsubscribe {
-	if (!VALID_MOBILE_LIFECYCLE_EVENTS.has(event)) {
-		throw new VulpiError(
-			"invalid_argument",
-			`onMobileLifecycle: unsupported mobile event "${String(event)}"`,
-		);
-	}
-	if (typeof handler !== "function") {
-		throw new VulpiError("invalid_argument", "onMobileLifecycle: handler must be a function");
-	}
-	return listen<unknown>(event, (raw) => {
-		handler(normalizeMobileLifecyclePayload(event, raw));
-	});
-}
-
-export function onMobileCreate(handler: VulpiHandler<MobileLifecycleEvent>): Unsubscribe {
-	return onMobileLifecycle(MOBILE_LIFECYCLE_EVENTS.CREATE, handler);
-}
-
-export function onMobileStart(handler: VulpiHandler<MobileLifecycleEvent>): Unsubscribe {
-	return onMobileLifecycle(MOBILE_LIFECYCLE_EVENTS.START, handler);
-}
-
-export function onMobileResume(handler: VulpiHandler<MobileLifecycleEvent>): Unsubscribe {
-	return onMobileLifecycle(MOBILE_LIFECYCLE_EVENTS.RESUME, handler);
-}
-
-export function onMobilePause(handler: VulpiHandler<MobileLifecycleEvent>): Unsubscribe {
-	return onMobileLifecycle(MOBILE_LIFECYCLE_EVENTS.PAUSE, handler);
-}
-
-export function onMobileStop(handler: VulpiHandler<MobileLifecycleEvent>): Unsubscribe {
-	return onMobileLifecycle(MOBILE_LIFECYCLE_EVENTS.STOP, handler);
-}
-
-export function onMobileDestroy(handler: VulpiHandler<MobileLifecycleEvent>): Unsubscribe {
-	return onMobileLifecycle(MOBILE_LIFECYCLE_EVENTS.DESTROY, handler);
-}
-
-export function onMobileLowMemory(handler: VulpiHandler<MobileLifecycleEvent>): Unsubscribe {
-	return onMobileLifecycle(MOBILE_LIFECYCLE_EVENTS.LOW_MEMORY, handler);
 }
 
 export interface CapabilityDescriptor {

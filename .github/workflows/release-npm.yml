@@ -140,13 +140,22 @@ jobs:
             "vulpi-apps-plugin-dialog-${ver}.tgz"
             "vulpi-apps-plugin-notification-${ver}.tgz"
             "vulpi-apps-plugin-sidecar-${ver}.tgz"
+            "vulpi-apps-plugin-haptics-${ver}.tgz"
+            "vulpi-apps-plugin-share-${ver}.tgz"
+            "vulpi-apps-plugin-biometrics-${ver}.tgz"
             "vulpi-apps-sdk-${ver}.tgz"
           )
           registry_base="https://registry.npmjs.org"
           published_specs=()
           for name in "${ordered[@]}"; do
             tgz="./release-tarballs/${name}"
-            pkg_spec="$(tar -xOzf "$tgz" package/package.json | node -e "const p=JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(p.name + '/' + p.version);")"
+            pkg_name="$(tar -xOzf "$tgz" package/package.json | node -e "const p=JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(p.name);")"
+            pkg_ver="$(tar -xOzf "$tgz" package/package.json | node -e "const p=JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(p.version);")"
+            pkg_spec="${pkg_name}/${pkg_ver}"
+            if [ "$is_dry_run" = "false" ] && ! curl -fsS -o /dev/null "${registry_base}/${pkg_name}"; then
+              echo "::notice::Skipping ${pkg_spec}: ${pkg_name} is not yet bootstrapped on npmjs.org for OIDC Trusted Publishing."
+              continue
+            fi
             published_specs+=("$pkg_spec")
             if [ "$is_dry_run" = "false" ] && curl -fsS -o /dev/null "${registry_base}/${pkg_spec}"; then
               echo "Skipping ${pkg_spec} (already published on npm)"

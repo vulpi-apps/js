@@ -361,7 +361,7 @@ test("CycloneDX SBOM generation covers all 32 packages and validates cleanly", (
 	const sbom = generateCycloneDxSbom({ rootDir: ROOT });
 	assert.equal(sbom.bomFormat, "CycloneDX");
 	assert.equal(sbom.specVersion, "1.5");
-	assert.equal(sbom.components.length, 32);
+	assert.equal(sbom.components.length, 35);
 	assert.deepEqual(verifyCycloneDxSbom(sbom), []);
 });
 

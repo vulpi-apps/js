@@ -352,6 +352,13 @@ import { invoke as sdkInvoke, fs as sdkFs } from "@vulpi-apps/sdk";
 import { fs as fsSub } from "@vulpi-apps/sdk/fs";
 import { getCurrentWindow as sdkWin } from "@vulpi-apps/sdk/window";
 import { opener as sdkOpener } from "@vulpi-apps/sdk/opener";
+import { haptics as sdkHaptics } from "@vulpi-apps/sdk/haptics";
+import { share as sdkShare } from "@vulpi-apps/sdk/share";
+import { biometrics as sdkBiometrics } from "@vulpi-apps/sdk/biometrics";
+import { permissions as sdkPermissions } from "@vulpi-apps/sdk/permissions";
+import { mobile as sdkMobile } from "@vulpi-apps/sdk/mobile";
+import { power as sdkPower } from "@vulpi-apps/sdk/power";
+import { connectivity as sdkConnectivity } from "@vulpi-apps/sdk/connectivity";
 import { idle as sdkIdle } from "@vulpi-apps/sdk/idle";
 import { menu as sdkMenu } from "@vulpi-apps/sdk/menu";
 import { dialog as sdkDialog } from "@vulpi-apps/sdk/dialog";
@@ -373,6 +380,9 @@ import { power } from "@vulpi-apps/plugin-power";
 import { connectivity } from "@vulpi-apps/plugin-connectivity";
 import { printing } from "@vulpi-apps/plugin-printing";
 import { opener } from "@vulpi-apps/plugin-opener";
+import { haptics } from "@vulpi-apps/plugin-haptics";
+import { share } from "@vulpi-apps/plugin-share";
+import { biometrics } from "@vulpi-apps/plugin-biometrics";
 import { idle } from "@vulpi-apps/plugin-idle";
 import { menu } from "@vulpi-apps/plugin-menu";
 import { dialog } from "@vulpi-apps/plugin-dialog";
@@ -382,6 +392,13 @@ import { sidecar } from "@vulpi-apps/plugin-sidecar";
 assert.equal(sdkFs, fsSub);
 assert.equal(sdkOpener, opener);
 assert.equal(sdkIdle, idle);
+assert.equal(sdkHaptics, haptics);
+assert.equal(sdkShare, share);
+assert.equal(sdkBiometrics, biometrics);
+assert.equal(sdkPower, power);
+assert.equal(sdkConnectivity, connectivity);
+assert.equal(typeof sdkPermissions.check, "function");
+assert.equal(typeof sdkMobile.setStatusBar, "function");
 assert.equal(sdkMenu, menu);
 assert.equal(sdkDialog, dialog);
 assert.equal(sdkNotification, notification);
@@ -421,7 +438,14 @@ const mock = createMockBridge({
 	"localhost.url": (id) => "http://127.0.0.1:8080/" + id,
 	"oauth.start_pkce": () => '{"authorization_url":"https://auth.example","redirect_uri":"http://127.0.0.1:9999/cb","state":"s1","code_verifier":"v1"}',
 	"power.status": () => '{"on_ac":true,"on_battery":false,"battery_percent":100,"charging":false}',
+	"power.info": () => '{"source":"ac","on_battery":false,"has_battery":false,"battery_percent":-1,"thermal":"nominal","platform_supported":true}',
 	"connectivity.status": () => '{"online":true,"interfaces":[]}',
+	"connectivity.info": () => '{"status":"online","online":true,"has_default_route":true,"interfaces":[],"transport":"wifi"}',
+	"permissions.check": () => '{"permission":"camera","state":"prompt","granted":false,"can_ask_again":true,"reason":"os permission state: prompt"}',
+	"window.set_status_bar": () => "ok",
+	"haptics.impact": () => '{"ok":true}',
+	"share.can_share": () => '{"supported":true}',
+	"biometrics.is_available": () => '{"available":true,"enrolled":true,"biometry_type":"face_id","reason":""}',
 	"printing.print": () => "ok",
 	"opener.open_url": () => "ok",
 	"idle.user_idle_ms": () => "1250",
@@ -450,7 +474,14 @@ try {
 	assert.equal(await localhost.url("s1"), "http://127.0.0.1:8080/s1");
 	assert.equal((await oauth.startPkce({ authorizationEndpoint: "https://a", clientId: "c" })).state, "s1");
 	assert.equal((await power.status()).on_ac, true);
+	assert.equal((await power.info()).source, "ac");
 	assert.equal((await connectivity.status()).online, true);
+	assert.equal((await connectivity.info()).transport, "wifi");
+	assert.equal((await sdkPermissions.check("camera")).state, "prompt");
+	await sdkMobile.setStatusBar({ style: "light", background: "#0f172a", overlay: true });
+	await haptics.impact("light");
+	assert.equal(await share.canShare(), true);
+	assert.equal((await biometrics.isAvailable()).biometry_type, "face_id");
 	assert.equal(await printing.print(), "ok");
 	await opener.openUrl("https://example.com");
 	assert.equal(await idle.userIdleMs(), 1250);

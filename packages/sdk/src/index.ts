@@ -150,3 +150,26 @@ export {
 	type SidecarWriteStdinOptions,
 	type SidecarWriteStdinResult,
 } from "@vulpi-apps/plugin-sidecar";
+export {
+	onPowerStatusChange,
+	power,
+	powerInfo,
+	powerStatus,
+	type PowerClient,
+	type PowerInfo,
+	type PowerSource,
+	type PowerStatus,
+	type ThermalState,
+} from "@vulpi-apps/plugin-power";
+export {
+	connectivity,
+	connectivityInfo,
+	connectivityStatus,
+	onConnectivityChange,
+	type ConnectivityClient,
+	type ConnectivityInfo,
+	type ConnectivityInterface,
+	type ConnectivityStatus,
+	type NetworkTransport,
+	type OnlineStatus,
+} from "@vulpi-apps/plugin-connectivity";

@@ -1,4 +1,5 @@
 import { emit, invoke, listen, VulpiError, type Unsubscribe, type VulpiHandler } from "./index.js";
+import { setStatusBar, type StatusBarOptions } from "./mobile.js";
 
 export interface WindowSize {
 	width: number;
@@ -80,6 +81,7 @@ export interface WindowHandle {
 	primaryMonitor(): Promise<MonitorInfo | null>;
 	openDevtools(): Promise<void>;
 	gdkBackend(): Promise<GdkBackend>;
+	setStatusBar(options?: Omit<StatusBarOptions, "windowId">): Promise<void>;
 	close(): Promise<void>;
 	onMoved(handler: VulpiHandler<WindowPosition>): Unsubscribe;
 	onResized(handler: VulpiHandler<WindowSize>): Unsubscribe;
@@ -340,6 +342,9 @@ export function getCurrentWindow(labelOrOptions: string | WindowOptions = "main"
 		async gdkBackend() {
 			const raw = await invoke<unknown>("window.gdk_backend", windowIdPayload(windowId));
 			return String(raw ?? "");
+		},
+		async setStatusBar(options: Omit<StatusBarOptions, "windowId"> = {}) {
+			await setStatusBar({ ...options, windowId });
 		},
 		async close() {
 			await invoke("window.close", windowIdPayload(windowId));

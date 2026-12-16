@@ -6,6 +6,7 @@
   },
   "references": [
     { "path": "../api" },
+    { "path": "../plugin-connectivity" },
     { "path": "../plugin-dialog" },
     { "path": "../plugin-fs" },
     { "path": "../plugin-http" },
@@ -16,6 +17,7 @@
     { "path": "../plugin-notification" },
     { "path": "../plugin-opener" },
     { "path": "../plugin-os" },
+    { "path": "../plugin-power" },
     { "path": "../plugin-sidecar" },
     { "path": "../plugin-storage" },
     { "path": "../test" },
