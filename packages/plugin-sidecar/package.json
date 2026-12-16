@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/plugin-sidecar",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "description": "Thin TypeScript IPC client for Vulpi OS-confined sidecar execution and streaming (delegates to @medvednikov's vulpi/plugins/sidecar V backend)",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,7 +18,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@vulpi-apps/api": "0.17.1"
+    "@vulpi-apps/api": "0.18.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

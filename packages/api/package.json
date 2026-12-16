@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/api",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "description": "Canonical TypeScript runtime SDK for Vulpi desktop applications",
   "type": "module",
   "main": "./dist/index.js",
@@ -14,6 +14,26 @@
     "./window": {
       "types": "./dist/window.d.ts",
       "import": "./dist/window.js"
+    },
+    "./mobile": {
+      "types": "./dist/mobile.d.ts",
+      "import": "./dist/mobile.js"
+    },
+    "./permissions": {
+      "types": "./dist/permissions.d.ts",
+      "import": "./dist/permissions.js"
+    },
+    "./haptics": {
+      "types": "./dist/haptics.d.ts",
+      "import": "./dist/haptics.js"
+    },
+    "./share": {
+      "types": "./dist/share.d.ts",
+      "import": "./dist/share.js"
+    },
+    "./biometrics": {
+      "types": "./dist/biometrics.d.ts",
+      "import": "./dist/biometrics.js"
     }
   },
   "files": [

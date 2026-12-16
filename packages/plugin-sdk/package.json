@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/plugin-sdk",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "description": "TypeScript plugin author interfaces, manifest validation, and helper contracts for Vulpi",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,7 +18,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@vulpi-apps/api": "0.17.1"
+    "@vulpi-apps/api": "0.18.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

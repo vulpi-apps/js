@@ -24,6 +24,9 @@
     { "path": "./packages/plugin-menu" },
     { "path": "./packages/plugin-dialog" },
     { "path": "./packages/plugin-notification" },
-    { "path": "./packages/plugin-sidecar" }
+    { "path": "./packages/plugin-sidecar" },
+    { "path": "./packages/plugin-haptics" },
+    { "path": "./packages/plugin-share" },
+    { "path": "./packages/plugin-biometrics" }
   ]
 }

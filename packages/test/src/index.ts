@@ -43,6 +43,8 @@ export interface MockBridge extends VulpiBridge {
 	readonly cancelledIds: string[];
 	setOrigin(origin: string): void;
 	emit(event: string, payload?: unknown): Promise<void>;
+	emitDeepLink(url: string): Promise<void>;
+	emitBackPressed(payload?: unknown): Promise<void>;
 	install(): Unsubscribe;
 	listenerCount(event: string): number;
 	clearCalls(): void;
@@ -217,6 +219,14 @@ export function createMockBridge(
 			const set = listeners.get(event);
 			if (!set) return;
 			for (const handler of [...set]) handler(payload);
+		},
+
+		async emitDeepLink(url: string) {
+			await mock.emit("deep-link://new-url", JSON.stringify({ url }));
+		},
+
+		async emitBackPressed(payload: unknown = {}) {
+			await mock.emit("mobile:back_pressed", payload);
 		},
 
 		install() {

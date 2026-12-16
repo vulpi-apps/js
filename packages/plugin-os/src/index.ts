@@ -7,7 +7,15 @@ export interface OsInfo {
 	home_dir: string;
 	temp_dir: string;
 	cpu_count?: number;
+	cpu_cores?: number;
 	total_memory_bytes?: number;
+	available_memory_bytes?: number;
+	config_dir?: string;
+	data_dir?: string;
+	cache_dir?: string;
+	os_version?: string;
+	device_model?: string;
+	manufacturer?: string;
 }
 
 export async function osInfo(): Promise<OsInfo> {
