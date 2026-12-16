@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/cli-win32-x64",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "description": "Native Vulpi CLI binary wrapper for win32-x64",
   "type": "module",
   "main": "./index.js",
