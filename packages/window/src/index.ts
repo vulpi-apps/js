@@ -11,6 +11,7 @@ export {
 	type GdkBackend,
 	type GrantEntryLike,
 	type MonitorInfo,
+	type MonitorWorkArea,
 	type SnapshotFormat,
 	type SnapshotResult,
 	type WebviewHandle,

@@ -5,6 +5,7 @@ export type VulpiErrorCode =
 	| "unknown_command"
 	| "unknown_event"
 	| "capability_denied"
+	| "payload_too_large"
 	| "timeout"
 	| "aborted"
 	| "channel_closed"
@@ -26,6 +27,8 @@ export class VulpiError extends Error {
 export type VulpiHandler<TPayload = unknown> = (payload: TPayload) => void;
 export type Unsubscribe = () => void;
 
+export type InvokeResponseType = "json" | "bytes";
+
 export interface InvokeOptions {
 	timeoutMs?: number;
 	signal?: AbortSignal;
@@ -35,7 +38,11 @@ export interface InvokeOptions {
 	args?: Record<string, unknown>;
 	/** Optional transport headers for fetch/HTTP-backed bridges. */
 	headers?: Record<string, string>;
+	/** Optional expected response representation (`"json"` default or `"bytes"` for `Uint8Array`). */
+	responseType?: InvokeResponseType;
 }
+
+export type BinaryInvokeOptions = InvokeOptions & { mimeType?: string };
 
 export interface NativeChannelHandlers<TPayload = unknown> {
 	onData?: (payload: TPayload) => void;
@@ -43,8 +50,13 @@ export interface NativeChannelHandlers<TPayload = unknown> {
 	onError?: (error: unknown) => void;
 }
 
+export interface VulpiBridgeLimits {
+	maxPayloadBytes?: number;
+}
+
 /** Bridge injected by the native Vulpi webview host as `window.__vulpi__`. */
 export interface VulpiBridge {
+	limits?: VulpiBridgeLimits;
 	invoke(command: string, args?: unknown, options?: InvokeOptions): Promise<unknown>;
 	invokeBinary?(
 		command: string,
@@ -53,6 +65,7 @@ export interface VulpiBridge {
 		options?: InvokeOptions,
 	): Promise<unknown>;
 	cancel?(id: string): boolean | Promise<boolean>;
+	closeChannel?(id: string): void;
 	listen?(event: string, handler: VulpiHandler): Unsubscribe | Promise<Unsubscribe>;
 	listenChannel?(id: string, handlers: NativeChannelHandlers): Unsubscribe;
 	emit?(event: string, payload?: unknown): Promise<void> | void;
@@ -177,6 +190,122 @@ export async function cancel(id: string): Promise<boolean> {
 	return res === true || res === "true";
 }
 
+const sharedTextEncoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+
+function utf8ByteLength(text: string): number {
+	if (sharedTextEncoder) {
+		return sharedTextEncoder.encode(text).byteLength;
+	}
+	const buf = (globalThis as unknown as { Buffer?: { byteLength(s: string, enc?: string): number } }).Buffer;
+	if (typeof buf?.byteLength === "function") {
+		return buf.byteLength(text, "utf8");
+	}
+	return text.length;
+}
+
+function checkMaxPayloadBytes(bridge: VulpiBridge, command: string, payloadBytes: number): void {
+	const limit = bridge.limits?.maxPayloadBytes;
+	if (typeof limit === "number" && Number.isFinite(limit) && limit > 0 && payloadBytes > limit) {
+		throw new VulpiError(
+			"payload_too_large",
+			`payload_too_large: "${command}" payload (${payloadBytes} bytes) exceeds maxPayloadBytes (${limit})`,
+		);
+	}
+}
+
+function isIpcBinUrl(value: string): boolean {
+	return (
+		value.startsWith(IPC_BIN_PREFIX) ||
+		/^https?:\/\/vulpi\.localhost\/ipc-bin\//i.test(value)
+	);
+}
+
+async function fetchBinaryResource(url: string): Promise<Uint8Array> {
+	const fetchFn = (globalThis as unknown as { fetch?: typeof fetch }).fetch;
+	if (typeof fetchFn !== "function") {
+		throw new VulpiError(
+			"invalid_response",
+			`fetch is unavailable to resolve binary IPC URL "${url}"`,
+		);
+	}
+	const res = await fetchFn(url);
+	if (!res.ok) {
+		throw new VulpiError(
+			"invalid_response",
+			`failed to fetch binary IPC URL "${url}": HTTP ${res.status}`,
+		);
+	}
+	return new Uint8Array(await res.arrayBuffer());
+}
+
+function extractBinaryUri(obj: Record<string, unknown>): string | undefined {
+	if (typeof obj.__vulpi_bin_uri === "string") {
+		return obj.__vulpi_bin_uri;
+	}
+	if (typeof obj.binary_url === "string") {
+		return obj.binary_url;
+	}
+	if (typeof obj.url === "string") {
+		return obj.url;
+	}
+	return undefined;
+}
+
+async function normalizeBinaryResponse(raw: unknown, options?: InvokeOptions): Promise<unknown> {
+	if (options?.responseType !== "bytes") {
+		return raw;
+	}
+	if (raw instanceof Uint8Array) {
+		return raw;
+	}
+	if (raw instanceof ArrayBuffer) {
+		return new Uint8Array(raw);
+	}
+	if (ArrayBuffer.isView(raw)) {
+		return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+	}
+	if (typeof raw === "string") {
+		const trimmed = raw.trim();
+		if (isIpcBinUrl(trimmed)) {
+			return await fetchBinaryResource(trimmed);
+		}
+		if (trimmed.startsWith("{")) {
+			try {
+				const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+				if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+					const urlCandidate = extractBinaryUri(parsed);
+					if (urlCandidate && isIpcBinUrl(urlCandidate)) {
+						return await fetchBinaryResource(urlCandidate);
+					}
+					if (typeof parsed.data_b64 === "string") {
+						return decodeBase64(parsed.data_b64);
+					}
+				}
+			} catch (err) {
+				if (err instanceof VulpiError) throw err;
+				// Fall through to UTF-8 encoding if JSON parsing fails
+			}
+		}
+		if (raw.length === 0) {
+			return new Uint8Array(0);
+		}
+		return sharedTextEncoder ? sharedTextEncoder.encode(raw) : new TextEncoder().encode(raw);
+	}
+	if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+		const obj = raw as Record<string, unknown>;
+		const urlCandidate = extractBinaryUri(obj);
+		if (urlCandidate && isIpcBinUrl(urlCandidate)) {
+			return await fetchBinaryResource(urlCandidate);
+		}
+		if (typeof obj.data_b64 === "string") {
+			return decodeBase64(obj.data_b64);
+		}
+	}
+	throw new VulpiError("invalid_response", "invoke: expected binary response payload", {
+		cause: raw,
+	});
+}
+
 export async function invoke<T = unknown>(
 	command: string,
 	args?: unknown,
@@ -191,6 +320,12 @@ export async function invoke<T = unknown>(
 		});
 	}
 	const bridge = getBridge();
+	if (args !== undefined) {
+		const serialized = typeof args === "string" ? args : JSON.stringify(args);
+		if (typeof serialized === "string") {
+			checkMaxPayloadBytes(bridge, command, utf8ByteLength(serialized));
+		}
+	}
 	const timeoutMs =
 		typeof options?.timeoutMs === "number" && options.timeoutMs > 0
 			? options.timeoutMs
@@ -198,14 +333,15 @@ export async function invoke<T = unknown>(
 	const signal = options?.signal;
 
 	if (timeoutMs === undefined && signal === undefined) {
-		return (await (options
+		const raw = await (options
 			? bridge.invoke(command, args, options)
-			: bridge.invoke(command, args))) as T;
+			: bridge.invoke(command, args));
+		return (await normalizeBinaryResponse(raw, options)) as T;
 	}
 
 	const requestId = options?.requestId ?? makeId("vulpi");
 
-	return await new Promise<T>((resolve, reject) => {
+	const rawResult = await new Promise<unknown>((resolve, reject) => {
 		let settled = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -259,7 +395,7 @@ export async function invoke<T = unknown>(
 					if (settled) return;
 					settled = true;
 					cleanup();
-					resolve(res as T);
+					resolve(res);
 				},
 				(err) => {
 					if (settled) return;
@@ -269,6 +405,7 @@ export async function invoke<T = unknown>(
 				},
 			);
 	});
+	return (await normalizeBinaryResponse(rawResult, options)) as T;
 }
 
 export const IPC_BIN_PREFIX = "vulpi://ipc-bin/";
@@ -453,51 +590,217 @@ export function buildBinaryIpcHeaders(
 	};
 }
 
+function isVulpiProtocolActive(): boolean {
+	const g = globalThis as unknown as {
+		location?: { protocol?: string };
+		window?: { location?: { protocol?: string } };
+	};
+	const proto = g.window?.location?.protocol ?? g.location?.protocol;
+	return proto === "vulpi:";
+}
+
+function hasHeaderCaseInsensitive(headers: Record<string, string>, name: string): boolean {
+	const target = name.toLowerCase();
+	for (const key of Object.keys(headers)) {
+		if (key.toLowerCase() === target) {
+			return true;
+		}
+	}
+	return false;
+}
+
+async function tryInvokeBinaryViaProtocol(
+	command: string,
+	bytes: Uint8Array,
+	mimeType: string,
+	options?: InvokeOptions,
+): Promise<{ handled: true; value: unknown } | { handled: false }> {
+	if (!isVulpiProtocolActive()) {
+		return { handled: false };
+	}
+	const fetchFn = (globalThis as unknown as { fetch?: typeof fetch }).fetch;
+	if (typeof fetchFn !== "function") {
+		return { handled: false };
+	}
+
+	const headers: Record<string, string> = { ...(options?.headers ?? {}) };
+	if (!hasHeaderCaseInsensitive(headers, "content-type")) {
+		headers["Content-Type"] = mimeType;
+	}
+
+	const timeoutMs =
+		typeof options?.timeoutMs === "number" && options.timeoutMs > 0
+			? options.timeoutMs
+			: undefined;
+	const externalSignal = options?.signal;
+	const controller =
+		typeof AbortController === "function" && (externalSignal || timeoutMs !== undefined)
+			? new AbortController()
+			: undefined;
+
+	let timedOut = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const onExternalAbort = () => {
+		controller?.abort(externalSignal?.reason);
+	};
+
+	if (controller && externalSignal) {
+		if (externalSignal.aborted) {
+			throw new VulpiError("aborted", `invokeBinary("${command}"): request aborted`, {
+				cause: externalSignal.reason,
+			});
+		}
+		externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+	}
+	if (controller && timeoutMs !== undefined) {
+		timer = setTimeout(() => {
+			timedOut = true;
+			controller.abort();
+		}, timeoutMs);
+	}
+
+	const url = `${IPC_BIN_PREFIX}__invoke/${encodeURIComponent(command)}`;
+	try {
+		const res = await fetchFn(url, {
+			method: "POST",
+			headers,
+			body: bytes as unknown as BodyInit,
+			...(controller ? { signal: controller.signal } : {}),
+		});
+		if (res.status === 404 || res.status === 405 || res.status === 501) {
+			return { handled: false };
+		}
+		if (!res.ok) {
+			const errText = await res.text().catch(() => "");
+			const msg = errText || `invokeBinary("${command}"): HTTP ${res.status}`;
+			if (res.status === 413) {
+				throw new VulpiError("payload_too_large", msg);
+			}
+			if (res.status === 403) {
+				throw new VulpiError("capability_denied", msg);
+			}
+			throw new VulpiError("invalid_response", msg);
+		}
+		if (options?.responseType === "bytes") {
+			const contentType = res.headers?.get?.("content-type")?.toLowerCase() ?? "";
+			if (contentType.includes("application/json")) {
+				const rawText = await res.text();
+				return { handled: true, value: await normalizeBinaryResponse(rawText, options) };
+			}
+			return { handled: true, value: new Uint8Array(await res.arrayBuffer()) };
+		}
+		return { handled: true, value: await res.text() };
+	} catch (err) {
+		if (err instanceof VulpiError) {
+			throw err;
+		}
+		if (timedOut) {
+			throw new VulpiError(
+				"timeout",
+				`invokeBinary("${command}"): timed out after ${timeoutMs}ms`,
+			);
+		}
+		if (externalSignal?.aborted) {
+			throw new VulpiError("aborted", `invokeBinary("${command}"): request aborted`, {
+				cause: externalSignal.reason,
+			});
+		}
+		return { handled: false };
+	} finally {
+		if (timer !== undefined) {
+			clearTimeout(timer);
+		}
+		if (externalSignal) {
+			externalSignal.removeEventListener("abort", onExternalAbort);
+		}
+	}
+}
+
+export function invokeBinary<T = unknown>(
+	command: string,
+	bytes: Uint8Array | ArrayBuffer,
+	mimeType?: string,
+	options?: InvokeOptions,
+): Promise<T>;
+export function invokeBinary<T = unknown>(
+	command: string,
+	bytes: Uint8Array | ArrayBuffer,
+	options?: BinaryInvokeOptions,
+): Promise<T>;
 export async function invokeBinary<T = unknown>(
 	command: string,
 	bytes: Uint8Array | ArrayBuffer,
-	mimeType = "application/octet-stream",
+	mimeTypeOrOptions: string | BinaryInvokeOptions = "application/octet-stream",
 	options?: InvokeOptions,
 ): Promise<T> {
 	if (typeof command !== "string" || command.length === 0) {
 		throw new VulpiError("invalid_argument", "invokeBinary: command must be a non-empty string");
 	}
-	if (options?.signal?.aborted) {
+	let resolvedMime = "application/octet-stream";
+	let resolvedOptions: InvokeOptions | undefined = options;
+	if (typeof mimeTypeOrOptions === "string") {
+		if (mimeTypeOrOptions.length > 0) {
+			resolvedMime = mimeTypeOrOptions;
+		}
+	} else if (mimeTypeOrOptions && typeof mimeTypeOrOptions === "object") {
+		if (typeof mimeTypeOrOptions.mimeType === "string" && mimeTypeOrOptions.mimeType.length > 0) {
+			resolvedMime = mimeTypeOrOptions.mimeType;
+		}
+		resolvedOptions = options ? { ...mimeTypeOrOptions, ...options } : mimeTypeOrOptions;
+	}
+	if (resolvedOptions?.signal?.aborted) {
 		throw new VulpiError("aborted", `invokeBinary("${command}"): request aborted`, {
-			cause: options.signal.reason,
+			cause: resolvedOptions.signal.reason,
 		});
 	}
 	const arr = toUint8Array(bytes);
-	const bridge = getBridge();
-	const headers = buildBinaryIpcHeaders(options?.args, options?.headers);
+	const existingBridge = resolveBridge();
+	if (existingBridge) {
+		checkMaxPayloadBytes(existingBridge, command, arr.byteLength);
+	}
+	const headers = buildBinaryIpcHeaders(resolvedOptions?.args, resolvedOptions?.headers);
 	const effectiveOptions: InvokeOptions | undefined =
-		options || headers
+		resolvedOptions || headers
 			? {
-					...(options ?? {}),
+					...(resolvedOptions ?? {}),
 					...(headers ? { headers } : {}),
 				}
 			: undefined;
+
+	const rawProtocolResult = await tryInvokeBinaryViaProtocol(
+		command,
+		arr,
+		resolvedMime,
+		effectiveOptions,
+	);
+	if (rawProtocolResult.handled) {
+		return rawProtocolResult.value as T;
+	}
+
+	const bridge = getBridge();
+	checkMaxPayloadBytes(bridge, command, arr.byteLength);
 	const supportsBinaryArgs =
 		typeof bridge.invokeBinary === "function" &&
-		(!options?.args ||
+		(!resolvedOptions?.args ||
 			bridge.invokeBinary.length >= 4 ||
 			Boolean((bridge as VulpiBridge & { supportsBinaryArgs?: boolean }).supportsBinaryArgs));
 
-	if (supportsBinaryArgs && !options?.signal && !options?.timeoutMs) {
-		return (await bridge.invokeBinary!(command, arr, mimeType, effectiveOptions)) as T;
+	if (supportsBinaryArgs && !resolvedOptions?.signal && !resolvedOptions?.timeoutMs) {
+		const raw = await bridge.invokeBinary!(command, arr, resolvedMime, effectiveOptions);
+		return (await normalizeBinaryResponse(raw, effectiveOptions)) as T;
 	}
 	if (supportsBinaryArgs) {
-		return await new Promise<T>((resolve, reject) => {
+		const rawResult = await new Promise<unknown>((resolve, reject) => {
 			let settled = false;
 			let timer: ReturnType<typeof setTimeout> | undefined;
-			const requestId = options?.requestId ?? makeId("binreq");
+			const requestId = resolvedOptions?.requestId ?? makeId("binreq");
 			const cleanup = () => {
 				if (timer !== undefined) clearTimeout(timer);
-				if (options?.signal && onAbort) {
-					options.signal.removeEventListener("abort", onAbort);
+				if (resolvedOptions?.signal && onAbort) {
+					resolvedOptions.signal.removeEventListener("abort", onAbort);
 				}
 			};
-			const onAbort = options?.signal
+			const onAbort = resolvedOptions?.signal
 				? () => {
 						if (settled) return;
 						settled = true;
@@ -506,10 +809,10 @@ export async function invokeBinary<T = unknown>(
 						reject(new VulpiError("aborted", `invokeBinary("${command}"): request aborted`));
 					}
 				: undefined;
-			if (options?.signal && onAbort) {
-				options.signal.addEventListener("abort", onAbort, { once: true });
+			if (resolvedOptions?.signal && onAbort) {
+				resolvedOptions.signal.addEventListener("abort", onAbort, { once: true });
 			}
-			if (typeof options?.timeoutMs === "number" && options.timeoutMs > 0) {
+			if (typeof resolvedOptions?.timeoutMs === "number" && resolvedOptions.timeoutMs > 0) {
 				timer = setTimeout(() => {
 					if (settled) return;
 					settled = true;
@@ -518,14 +821,14 @@ export async function invokeBinary<T = unknown>(
 					reject(
 						new VulpiError(
 							"timeout",
-							`invokeBinary("${command}"): timed out after ${options.timeoutMs}ms`,
+							`invokeBinary("${command}"): timed out after ${resolvedOptions.timeoutMs}ms`,
 						),
 					);
-				}, options.timeoutMs);
+				}, resolvedOptions.timeoutMs);
 			}
 			Promise.resolve()
 				.then(() =>
-					bridge.invokeBinary!(command, arr, mimeType, {
+					bridge.invokeBinary!(command, arr, resolvedMime, {
 						...(effectiveOptions ?? {}),
 						requestId,
 					}),
@@ -535,7 +838,7 @@ export async function invokeBinary<T = unknown>(
 						if (settled) return;
 						settled = true;
 						cleanup();
-						resolve(res as T);
+						resolve(res);
 					},
 					(err) => {
 						if (settled) return;
@@ -545,8 +848,9 @@ export async function invokeBinary<T = unknown>(
 					},
 				);
 		});
+		return (await normalizeBinaryResponse(rawResult, effectiveOptions)) as T;
 	}
-	const envelope = encodeBinaryEnvelope(arr, mimeType, undefined, options?.args);
+	const envelope = encodeBinaryEnvelope(arr, resolvedMime, undefined, resolvedOptions?.args);
 	return invoke<T>(command, JSON.stringify(envelope), effectiveOptions);
 }
 
@@ -611,7 +915,7 @@ export async function emit(event: string, payload?: unknown): Promise<void> {
 
 export const DEFAULT_CHANNEL_WINDOW = 64;
 
-export type ChannelEventKind = "data" | "end" | "error" | "ack";
+export type ChannelEventKind = "data" | "bytes" | "end" | "error" | "ack";
 
 export interface ChannelFrame<TPayload = unknown> {
 	channel_id: string;
@@ -629,6 +933,8 @@ export interface ChannelOptions<TPayload = unknown> {
 	windowSize?: number;
 	/** Automatically send credit acks after consuming frames. */
 	autoAck?: boolean;
+	/** Stop and close the channel immediately if a listener throws (default `true`). */
+	stopOnError?: boolean;
 	/** Cancel stream and close channel when aborted. */
 	signal?: AbortSignal;
 	onData?: (payload: TPayload, frame?: ChannelFrame<TPayload>) => void;
@@ -636,10 +942,49 @@ export interface ChannelOptions<TPayload = unknown> {
 	onError?: (err: Error) => void;
 }
 
+function decodeBinaryChannelFrame(obj: Record<string, unknown>): Uint8Array {
+	if (typeof obj.data_b64 === "string") {
+		return decodeBase64(obj.data_b64);
+	}
+	if (typeof obj.payload === "string") {
+		return decodeBase64(obj.payload);
+	}
+	if (typeof obj.data === "string") {
+		return decodeBase64(obj.data);
+	}
+	if (obj.payload instanceof Uint8Array) {
+		return obj.payload;
+	}
+	if (obj.data instanceof Uint8Array) {
+		return obj.data;
+	}
+	if (Array.isArray(obj.data)) {
+		return new Uint8Array(obj.data as number[]);
+	}
+	if (Array.isArray(obj.payload)) {
+		return new Uint8Array(obj.payload as number[]);
+	}
+	if (Array.isArray(obj.bytes)) {
+		return new Uint8Array(obj.bytes as number[]);
+	}
+	return new Uint8Array(0);
+}
+
 function unwrapChannelPayload<TPayload>(raw: unknown): {
 	payload: TPayload;
 	frame?: ChannelFrame<TPayload>;
 } {
+	if (raw instanceof Uint8Array) {
+		return { payload: raw as unknown as TPayload };
+	}
+	if (raw instanceof ArrayBuffer) {
+		return { payload: new Uint8Array(raw) as unknown as TPayload };
+	}
+	if (ArrayBuffer.isView(raw)) {
+		return {
+			payload: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) as unknown as TPayload,
+		};
+	}
 	let value: unknown = raw;
 	if (typeof raw === "string") {
 		const trimmed = raw.trim();
@@ -668,6 +1013,13 @@ function unwrapChannelPayload<TPayload>(raw: unknown): {
 		("kind" in value || "channel_id" in value || "seq" in value)
 	) {
 		const obj = value as Record<string, unknown>;
+		if (obj.kind === "bytes") {
+			const bytes = decodeBinaryChannelFrame(obj);
+			return {
+				payload: bytes as unknown as TPayload,
+				frame: value as ChannelFrame<TPayload>,
+			};
+		}
 		if ("payload" in obj) {
 			return {
 				payload: obj.payload as TPayload,
@@ -688,6 +1040,17 @@ function unwrapChannelPayload<TPayload>(raw: unknown): {
 		}
 	}
 	return { payload: value as TPayload };
+}
+
+function surfaceUnhandledChannelError(err: Error): void {
+	queueMicrotask(() => {
+		const report = (globalThis as unknown as { reportError?: (e: unknown) => void }).reportError;
+		if (typeof report === "function") {
+			report(err);
+			return;
+		}
+		console.error("[vulpi] unhandled Channel listener error:", err);
+	});
 }
 
 /**
@@ -715,6 +1078,8 @@ export class Channel<TPayload = unknown> {
 	#credits: number;
 	#unacked = 0;
 	#autoAck: boolean;
+	#stopOnError: boolean;
+	#hasAsyncConsumer = false;
 	#signal?: AbortSignal;
 	#abortListener?: () => void;
 	#queue: TPayload[] = [];
@@ -744,6 +1109,7 @@ export class Channel<TPayload = unknown> {
 				: DEFAULT_CHANNEL_WINDOW;
 		this.#credits = this.windowSize;
 		this.#autoAck = options.autoAck ?? false;
+		this.#stopOnError = options.stopOnError ?? true;
 		if (options.onData) {
 			const cb = options.onData;
 			this.onmessage = (payload) => cb(payload);
@@ -765,11 +1131,17 @@ export class Channel<TPayload = unknown> {
 					const { payload, frame } = unwrapChannelPayload<TPayload>(raw);
 					this.#credits = Math.max(0, this.#credits - 1);
 					this.#unacked += 1;
-					if (options.onData) {
-						options.onData(payload, frame);
-					} else {
-						this.onmessage?.(payload);
+					try {
+						if (options.onData) {
+							options.onData(payload, frame);
+						} else {
+							this.onmessage?.(payload);
+						}
+					} catch (err) {
+						this.#handleListenerError(err);
+						return;
 					}
+					if (this.#closed) return;
 					this.#pushAsyncValue(payload);
 					if (this.#autoAck && this.#unacked >= Math.max(1, Math.floor(this.windowSize / 2))) {
 						void this.ack(this.#unacked).catch(() => undefined);
@@ -798,9 +1170,27 @@ export class Channel<TPayload = unknown> {
 			);
 		} else {
 			this.#unsubscribes.push(
-				listen<TPayload>(eventOrId, (payload) => {
+				listen<unknown>(eventOrId, (raw) => {
 					if (this.#closed) return;
-					this.onmessage?.(payload);
+					const payload =
+						raw instanceof Uint8Array
+							? (raw as unknown as TPayload)
+							: raw instanceof ArrayBuffer
+								? (new Uint8Array(raw) as unknown as TPayload)
+								: ArrayBuffer.isView(raw)
+									? (new Uint8Array(
+											raw.buffer,
+											raw.byteOffset,
+											raw.byteLength,
+										) as unknown as TPayload)
+									: (raw as TPayload);
+					try {
+						this.onmessage?.(payload);
+					} catch (err) {
+						this.#handleListenerError(err);
+						return;
+					}
+					if (this.#closed) return;
 					this.#pushAsyncValue(payload);
 				}),
 			);
@@ -830,8 +1220,41 @@ export class Channel<TPayload = unknown> {
 		return this.#aborted;
 	}
 
+	get terminalError(): Error | null {
+		return this.#terminalError;
+	}
+
 	get availableCredits(): number {
 		return this.#credits;
+	}
+
+	#handleListenerError(err: unknown): void {
+		const errObj = err instanceof Error ? err : new Error(String(err));
+		const hasErrorConsumer =
+			typeof this.onerror === "function" ||
+			this.#waiters.length > 0 ||
+			this.#hasAsyncConsumer;
+		if (this.#stopOnError) {
+			if (isBridgeAvailable()) {
+				const bridge = getBridge();
+				try {
+					bridge.closeChannel?.(this.id);
+				} catch {
+					// Ignore closeChannel transport errors
+				}
+				bestEffortCancel(bridge, this.id);
+			}
+			this.#finish(errObj);
+			if (!hasErrorConsumer) {
+				surfaceUnhandledChannelError(errObj);
+			}
+			return;
+		}
+		if (this.onerror) {
+			this.onerror(errObj);
+		} else {
+			surfaceUnhandledChannelError(errObj);
+		}
 	}
 
 	#pushAsyncValue(payload: TPayload): void {
@@ -908,6 +1331,7 @@ export class Channel<TPayload = unknown> {
 	}
 
 	async *[Symbol.asyncIterator](): AsyncGenerator<TPayload, void, undefined> {
+		this.#hasAsyncConsumer = true;
 		try {
 			while (true) {
 				if (this.#queue.length > 0) {
@@ -1093,6 +1517,25 @@ const FORBIDDEN_ASSET_PROTOCOLS = new Set([
 	"ftp",
 ]);
 
+function isWindowsRuntime(): boolean {
+	const proc = (globalThis as unknown as { process?: { platform?: string } }).process;
+	if (typeof proc?.platform === "string") {
+		return proc.platform === "win32";
+	}
+	const nav = (globalThis as unknown as { navigator?: { platform?: string } }).navigator;
+	if (typeof nav?.platform === "string") {
+		return /^Win/i.test(nav.platform);
+	}
+	return false;
+}
+
+function isWindowsStylePath(filePath: string): boolean {
+	if (/^[A-Za-z]:[\\/]/.test(filePath) || filePath.startsWith("\\\\")) {
+		return true;
+	}
+	return !filePath.startsWith("/") && isWindowsRuntime();
+}
+
 /**
  * Converts a local filesystem path into a custom-scheme URL served by the Vulpi
  * WebView host (default `asset://localhost/...`).
@@ -1108,7 +1551,7 @@ export function convertFileSrc(filePath: string, protocol = "asset"): string {
 	if (!/^[a-z][a-z0-9+.-]*$/.test(scheme) || FORBIDDEN_ASSET_PROTOCOLS.has(scheme)) {
 		throw new VulpiError("invalid_argument", `convertFileSrc: invalid protocol "${protocol}"`);
 	}
-	const normalized = filePath.replace(/\\/g, "/");
+	const normalized = isWindowsStylePath(filePath) ? filePath.replace(/\\/g, "/") : filePath;
 	const segments = normalized.split("/").filter((seg) => seg.length > 0);
 	const encodedPath = segments.map((seg) => encodeURIComponent(seg)).join("/");
 	return `${scheme}://localhost/${encodedPath}`;

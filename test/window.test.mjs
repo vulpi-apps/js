@@ -23,6 +23,7 @@ test("@vulpi-apps/window binds all 22 window_host commands and move/resize event
 		"window.minimize": () => "ok",
 		"window.is_maximized": () => "false",
 		"window.is_minimized": () => "false",
+		"window.is_visible": () => "true",
 		"window.is_fullscreen": () => "true",
 		"window.set_fullscreen": () => "ok",
 		"window.inner_size": () => JSON.stringify({ width: 1280, height: 800 }),
@@ -39,6 +40,7 @@ test("@vulpi-apps/window binds all 22 window_host commands and move/resize event
 					height: 1600,
 					scale_factor: 2,
 					is_primary: true,
+					work_area: { x: 0, y: 40, width: 2560, height: 1560 },
 				},
 			]),
 		"window.primary_monitor": () =>
@@ -76,6 +78,7 @@ test("@vulpi-apps/window binds all 22 window_host commands and move/resize event
 		await win.minimize();
 		assert.equal(await win.isMaximized(), false);
 		assert.equal(await win.isMinimized(), false);
+		assert.equal(await win.isVisible(), true);
 		assert.equal(await win.isFullscreen(), true);
 		await win.setFullscreen(false);
 		assert.deepEqual(await win.innerSize(), { width: 1280, height: 800 });
@@ -86,8 +89,10 @@ test("@vulpi-apps/window binds all 22 window_host commands and move/resize event
 		const monitors = await win.availableMonitors();
 		assert.equal(monitors.length, 1);
 		assert.equal(monitors[0].name, "eDP-1");
+		assert.deepEqual(monitors[0].workArea, { x: 0, y: 40, width: 2560, height: 1560 });
 		const primary = await win.primaryMonitor();
 		assert.equal(primary?.is_primary, true);
+		assert.deepEqual(primary?.workArea, { x: 0, y: 0, width: 2560, height: 1600 });
 
 		await win.openDevtools();
 		assert.equal(await win.gdkBackend(), "wayland");

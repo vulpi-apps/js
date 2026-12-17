@@ -11,6 +11,13 @@ export interface WindowPosition {
 	y: number;
 }
 
+export interface MonitorWorkArea {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
+
 export interface MonitorInfo {
 	name: string;
 	x: number;
@@ -19,6 +26,8 @@ export interface MonitorInfo {
 	height: number;
 	scale_factor: number;
 	is_primary: boolean;
+	workArea: MonitorWorkArea;
+	work_area?: MonitorWorkArea;
 }
 
 export type GdkBackend = "x11" | "wayland" | "macos" | "windows" | "android" | "ios" | (string & {});
@@ -88,7 +97,16 @@ export interface WindowHandle {
 	unmaximize(): Promise<void>;
 	minimize(): Promise<void>;
 	isMaximized(): Promise<boolean>;
+	/**
+	 * Returns whether the window is currently minimized.
+	 *
+	 * Note: On Linux Wayland (`xdg-shell`), the compositor does not expose
+	 * minimized state to clients, so this method always resolves to `false`
+	 * on Wayland. X11, macOS, and Windows report the actual minimized state.
+	 */
 	isMinimized(): Promise<boolean>;
+	/** Returns whether the window is currently visible. */
+	isVisible(): Promise<boolean>;
 	isFullscreen(): Promise<boolean>;
 	setFullscreen(fullscreen: boolean): Promise<void>;
 	innerSize(): Promise<WindowSize>;
@@ -158,6 +176,39 @@ function normalizeSizePayload(raw: unknown): WindowSize {
 	return {
 		width: typeof obj.width === "number" ? obj.width : Number(obj.width ?? 0),
 		height: typeof obj.height === "number" ? obj.height : Number(obj.height ?? 0),
+	};
+}
+
+function normalizeMonitorInfo(raw: unknown): MonitorInfo {
+	const obj = (raw && typeof raw === "object" ? raw : {}) as Partial<MonitorInfo> & {
+		work_area?: Partial<MonitorWorkArea>;
+		workArea?: Partial<MonitorWorkArea>;
+	};
+	const x = typeof obj.x === "number" ? obj.x : Number(obj.x ?? 0);
+	const y = typeof obj.y === "number" ? obj.y : Number(obj.y ?? 0);
+	const width = typeof obj.width === "number" ? obj.width : Number(obj.width ?? 0);
+	const height = typeof obj.height === "number" ? obj.height : Number(obj.height ?? 0);
+	const rawWa = obj.workArea ?? obj.work_area;
+	const workArea: MonitorWorkArea =
+		rawWa && typeof rawWa === "object"
+			? {
+					x: typeof rawWa.x === "number" ? rawWa.x : Number(rawWa.x ?? x),
+					y: typeof rawWa.y === "number" ? rawWa.y : Number(rawWa.y ?? y),
+					width: typeof rawWa.width === "number" ? rawWa.width : Number(rawWa.width ?? width),
+					height: typeof rawWa.height === "number" ? rawWa.height : Number(rawWa.height ?? height),
+				}
+			: { x, y, width, height };
+	return {
+		name: typeof obj.name === "string" ? obj.name : String(obj.name ?? ""),
+		x,
+		y,
+		width,
+		height,
+		scale_factor:
+			typeof obj.scale_factor === "number" ? obj.scale_factor : Number(obj.scale_factor ?? 1),
+		is_primary: Boolean(obj.is_primary),
+		workArea,
+		work_area: workArea,
 	};
 }
 
@@ -312,6 +363,10 @@ export function getCurrentWindow(labelOrOptions: string | WindowOptions = "main"
 			const raw = await invoke<unknown>("window.is_minimized", windowIdPayload(windowId));
 			return parseBool(raw, "window.is_minimized");
 		},
+		async isVisible() {
+			const raw = await invoke<unknown>("window.is_visible", windowIdPayload(windowId));
+			return parseBool(raw, "window.is_visible");
+		},
 		async isFullscreen() {
 			const raw = await invoke<unknown>("window.is_fullscreen", windowIdPayload(windowId));
 			return parseBool(raw, "window.is_fullscreen");
@@ -346,14 +401,14 @@ export function getCurrentWindow(labelOrOptions: string | WindowOptions = "main"
 					cause: raw,
 				});
 			}
-			return parsed as MonitorInfo[];
+			return parsed.map(normalizeMonitorInfo);
 		},
 		async primaryMonitor() {
 			const raw = await invoke<unknown>("window.primary_monitor", windowIdPayload(windowId));
 			if (raw === null || raw === "null" || raw === "") {
 				return null;
 			}
-			return parseJson<MonitorInfo>(raw, "window.primary_monitor");
+			return normalizeMonitorInfo(parseJson<unknown>(raw, "window.primary_monitor"));
 		},
 		async openDevtools() {
 			await invoke("window.open_devtools", windowIdPayload(windowId));

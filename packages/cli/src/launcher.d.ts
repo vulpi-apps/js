@@ -74,13 +74,20 @@ export function resolveBinaryPath(options?: ResolveOptions): {
 	source: "env" | "cache" | "package";
 	target: CliTargetSpec | null;
 };
+export interface RunCliOptions extends ResolveOptions {
+	stdio?: import("node:child_process").StdioOptions;
+	stderr?: { write(chunk: string): boolean };
+	proc?: NodeJS.Process;
+	spawnFn?: typeof import("node:child_process").spawn;
+	inheritEnv?: boolean;
+	devUrl?: string;
+	beforeDevCommand?: string;
+	cwd?: string;
+}
+
+export function buildCliEnv(options?: Pick<RunCliOptions, "env" | "inheritEnv" | "devUrl" | "beforeDevCommand">): Record<string, string>;
 export function signalExitCode(signal: NodeJS.Signals): number;
 export function runCli(
 	argv?: string[],
-	options?: ResolveOptions & {
-		stdio?: import("node:child_process").StdioOptions;
-		stderr?: { write(chunk: string): boolean };
-		proc?: NodeJS.Process;
-		spawnFn?: typeof import("node:child_process").spawn;
-	},
+	options?: RunCliOptions,
 ): Promise<number>;
