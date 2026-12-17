@@ -1,7 +1,7 @@
 <div align="center">
 
 <a href="https://vulpi-apps.github.io/">
-  <img src="https://raw.githubusercontent.com/vulpi-apps/.github/main/assets/vulpi-hero-banner.png" width="680" alt="Vulpi — Web technologies. Native power. Built with V." />
+  <img src="https://raw.githubusercontent.com/vulpi-apps/.github/main/assets/vulpi-hero-banner.png" width="680" alt="Vulpi: Web technologies. Native power. Built with V." />
 </a>
 
 <h1><code>@vulpi-apps/plugin-storage</code></h1>
@@ -19,7 +19,7 @@
 
 ---
 
-`@vulpi-apps/plugin-storage` offers lightweight, persistent key-value storage over `storage.get`, `storage.set`, `storage.delete`, `storage.has`, and `storage.list` — ideal for user preferences and small structured state.
+`@vulpi-apps/plugin-storage` provides persistent key-value storage over `storage.get`, `storage.set`, `storage.delete`, `storage.has`, and `storage.list` for user preferences and small structured state.
 
 ## Install
 
@@ -52,4 +52,4 @@ if (await storage.has("editor.theme")) {
 
 ## License
 
-MIT — see [LICENSE](https://github.com/vulpi-apps/js/blob/main/LICENSE).
+MIT. See [LICENSE](https://github.com/vulpi-apps/js/blob/main/LICENSE).
