@@ -238,6 +238,19 @@ async function fetchBinaryResource(url: string): Promise<Uint8Array> {
 	return new Uint8Array(await res.arrayBuffer());
 }
 
+function extractBinaryUri(obj: Record<string, unknown>): string | undefined {
+	if (typeof obj.__vulpi_bin_uri === "string") {
+		return obj.__vulpi_bin_uri;
+	}
+	if (typeof obj.binary_url === "string") {
+		return obj.binary_url;
+	}
+	if (typeof obj.url === "string") {
+		return obj.url;
+	}
+	return undefined;
+}
+
 async function normalizeBinaryResponse(raw: unknown, options?: InvokeOptions): Promise<unknown> {
 	if (options?.responseType !== "bytes") {
 		return raw;
@@ -260,12 +273,7 @@ async function normalizeBinaryResponse(raw: unknown, options?: InvokeOptions): P
 			try {
 				const parsed = JSON.parse(trimmed) as Record<string, unknown>;
 				if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-					const urlCandidate =
-						typeof parsed.binary_url === "string"
-							? parsed.binary_url
-							: typeof parsed.url === "string"
-								? parsed.url
-								: undefined;
+					const urlCandidate = extractBinaryUri(parsed);
 					if (urlCandidate && isIpcBinUrl(urlCandidate)) {
 						return await fetchBinaryResource(urlCandidate);
 					}
@@ -285,12 +293,7 @@ async function normalizeBinaryResponse(raw: unknown, options?: InvokeOptions): P
 	}
 	if (raw && typeof raw === "object" && !Array.isArray(raw)) {
 		const obj = raw as Record<string, unknown>;
-		const urlCandidate =
-			typeof obj.binary_url === "string"
-				? obj.binary_url
-				: typeof obj.url === "string"
-					? obj.url
-					: undefined;
+		const urlCandidate = extractBinaryUri(obj);
 		if (urlCandidate && isIpcBinUrl(urlCandidate)) {
 			return await fetchBinaryResource(urlCandidate);
 		}
@@ -587,6 +590,132 @@ export function buildBinaryIpcHeaders(
 	};
 }
 
+function isVulpiProtocolActive(): boolean {
+	const g = globalThis as unknown as {
+		location?: { protocol?: string };
+		window?: { location?: { protocol?: string } };
+	};
+	const proto = g.window?.location?.protocol ?? g.location?.protocol;
+	return proto === "vulpi:";
+}
+
+function hasHeaderCaseInsensitive(headers: Record<string, string>, name: string): boolean {
+	const target = name.toLowerCase();
+	for (const key of Object.keys(headers)) {
+		if (key.toLowerCase() === target) {
+			return true;
+		}
+	}
+	return false;
+}
+
+async function tryInvokeBinaryViaProtocol(
+	command: string,
+	bytes: Uint8Array,
+	mimeType: string,
+	options?: InvokeOptions,
+): Promise<{ handled: true; value: unknown } | { handled: false }> {
+	if (!isVulpiProtocolActive()) {
+		return { handled: false };
+	}
+	const fetchFn = (globalThis as unknown as { fetch?: typeof fetch }).fetch;
+	if (typeof fetchFn !== "function") {
+		return { handled: false };
+	}
+
+	const headers: Record<string, string> = { ...(options?.headers ?? {}) };
+	if (!hasHeaderCaseInsensitive(headers, "content-type")) {
+		headers["Content-Type"] = mimeType;
+	}
+
+	const timeoutMs =
+		typeof options?.timeoutMs === "number" && options.timeoutMs > 0
+			? options.timeoutMs
+			: undefined;
+	const externalSignal = options?.signal;
+	const controller =
+		typeof AbortController === "function" && (externalSignal || timeoutMs !== undefined)
+			? new AbortController()
+			: undefined;
+
+	let timedOut = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const onExternalAbort = () => {
+		controller?.abort(externalSignal?.reason);
+	};
+
+	if (controller && externalSignal) {
+		if (externalSignal.aborted) {
+			throw new VulpiError("aborted", `invokeBinary("${command}"): request aborted`, {
+				cause: externalSignal.reason,
+			});
+		}
+		externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+	}
+	if (controller && timeoutMs !== undefined) {
+		timer = setTimeout(() => {
+			timedOut = true;
+			controller.abort();
+		}, timeoutMs);
+	}
+
+	const url = `${IPC_BIN_PREFIX}__invoke/${encodeURIComponent(command)}`;
+	try {
+		const res = await fetchFn(url, {
+			method: "POST",
+			headers,
+			body: bytes as unknown as BodyInit,
+			...(controller ? { signal: controller.signal } : {}),
+		});
+		if (res.status === 404 || res.status === 405 || res.status === 501) {
+			return { handled: false };
+		}
+		if (!res.ok) {
+			const errText = await res.text().catch(() => "");
+			const msg = errText || `invokeBinary("${command}"): HTTP ${res.status}`;
+			if (res.status === 413) {
+				throw new VulpiError("payload_too_large", msg);
+			}
+			if (res.status === 403) {
+				throw new VulpiError("capability_denied", msg);
+			}
+			throw new VulpiError("invalid_response", msg);
+		}
+		if (options?.responseType === "bytes") {
+			const contentType = res.headers?.get?.("content-type")?.toLowerCase() ?? "";
+			if (contentType.includes("application/json")) {
+				const rawText = await res.text();
+				return { handled: true, value: await normalizeBinaryResponse(rawText, options) };
+			}
+			return { handled: true, value: new Uint8Array(await res.arrayBuffer()) };
+		}
+		return { handled: true, value: await res.text() };
+	} catch (err) {
+		if (err instanceof VulpiError) {
+			throw err;
+		}
+		if (timedOut) {
+			throw new VulpiError(
+				"timeout",
+				`invokeBinary("${command}"): timed out after ${timeoutMs}ms`,
+			);
+		}
+		if (externalSignal?.aborted) {
+			throw new VulpiError("aborted", `invokeBinary("${command}"): request aborted`, {
+				cause: externalSignal.reason,
+			});
+		}
+		return { handled: false };
+	} finally {
+		if (timer !== undefined) {
+			clearTimeout(timer);
+		}
+		if (externalSignal) {
+			externalSignal.removeEventListener("abort", onExternalAbort);
+		}
+	}
+}
+
 export function invokeBinary<T = unknown>(
 	command: string,
 	bytes: Uint8Array | ArrayBuffer,
@@ -625,8 +754,10 @@ export async function invokeBinary<T = unknown>(
 		});
 	}
 	const arr = toUint8Array(bytes);
-	const bridge = getBridge();
-	checkMaxPayloadBytes(bridge, command, arr.byteLength);
+	const existingBridge = resolveBridge();
+	if (existingBridge) {
+		checkMaxPayloadBytes(existingBridge, command, arr.byteLength);
+	}
 	const headers = buildBinaryIpcHeaders(resolvedOptions?.args, resolvedOptions?.headers);
 	const effectiveOptions: InvokeOptions | undefined =
 		resolvedOptions || headers
@@ -635,6 +766,19 @@ export async function invokeBinary<T = unknown>(
 					...(headers ? { headers } : {}),
 				}
 			: undefined;
+
+	const rawProtocolResult = await tryInvokeBinaryViaProtocol(
+		command,
+		arr,
+		resolvedMime,
+		effectiveOptions,
+	);
+	if (rawProtocolResult.handled) {
+		return rawProtocolResult.value as T;
+	}
+
+	const bridge = getBridge();
+	checkMaxPayloadBytes(bridge, command, arr.byteLength);
 	const supportsBinaryArgs =
 		typeof bridge.invokeBinary === "function" &&
 		(!resolvedOptions?.args ||

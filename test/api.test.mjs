@@ -507,6 +507,8 @@ test("IPC-3 & IPC-4: invokeBinary options overload, headers, and responseType 'b
 		"download.raw": () => new Uint8Array([10, 20, 30]).buffer,
 		"download.b64": () => JSON.stringify({ data_b64: "AQIDBA==" }),
 		"download.ipcbin": () => "vulpi://ipc-bin/tok-42",
+		"download.vulpibinuri": () =>
+			JSON.stringify({ __vulpi_bin_uri: "vulpi://ipc-bin/tok-42", bytes: 4 }),
 	});
 	const uninstall = mock.install();
 	const prevFetch = globalThis.fetch;
@@ -543,8 +545,91 @@ test("IPC-3 & IPC-4: invokeBinary options overload, headers, and responseType 'b
 
 		const ipcBinBytes = await invoke("download.ipcbin", undefined, { responseType: "bytes" });
 		assert.deepEqual(ipcBinBytes, new Uint8Array([9, 8, 7, 6]));
+
+		const vulpiBinUriBytes = await invoke("download.vulpibinuri", undefined, {
+			responseType: "bytes",
+		});
+		assert.ok(vulpiBinUriBytes instanceof Uint8Array);
+		assert.deepEqual(vulpiBinUriBytes, new Uint8Array([9, 8, 7, 6]));
 	} finally {
 		globalThis.fetch = prevFetch;
+		uninstall();
+	}
+});
+
+test("IPC-3: invokeBinary uses raw binary POST fetch under vulpi:// and falls back cleanly to bridge.invokeBinary", async () => {
+	let bridgeFallbackHeaders = null;
+	const mock = createMockBridge({
+		"fs.write_fallback": (_envJson, opts) => {
+			bridgeFallbackHeaders = opts?.headers ?? null;
+			return "fallback-ok";
+		},
+	});
+	const uninstall = mock.install();
+	const prevLocation = globalThis.window?.location;
+	const prevFetch = globalThis.fetch;
+	if (globalThis.window) {
+		globalThis.window.location = { protocol: "vulpi:" };
+	}
+
+	const fetchCalls = [];
+	globalThis.fetch = async (url, init) => {
+		fetchCalls.push({ url: String(url), init });
+		if (String(url).includes("fs.write_fallback")) {
+			return new Response("Not Found", { status: 404 });
+		}
+		if (String(url).includes("bin.echo")) {
+			return new Response(new Uint8Array([42, 43, 44]), {
+				status: 200,
+				headers: { "content-type": "application/octet-stream" },
+			});
+		}
+		return new Response("raw-ok", { status: 200 });
+	};
+
+	try {
+		const rawPayload = new Uint8Array([0, 1, 2, 255]);
+		const out = await invokeBinary("fs.write_raw", rawPayload, {
+			mimeType: "application/octet-stream",
+			args: { root: "Cache", path: "clip.bin" },
+			headers: { "X-Trace": "t-1" },
+		});
+		assert.equal(out, "raw-ok");
+		assert.equal(fetchCalls.length, 1);
+		assert.equal(fetchCalls[0].url, "vulpi://ipc-bin/__invoke/fs.write_raw");
+		assert.equal(fetchCalls[0].init.method, "POST");
+		assert.ok(fetchCalls[0].init.body instanceof Uint8Array);
+		assert.deepEqual(fetchCalls[0].init.body, rawPayload);
+		assert.equal(fetchCalls[0].init.headers["X-Trace"], "t-1");
+		assert.equal(
+			fetchCalls[0].init.headers["X-Vulpi-Args"],
+			JSON.stringify({ root: "Cache", path: "clip.bin" }),
+		);
+		assert.equal(fetchCalls[0].init.headers["Content-Type"], "application/octet-stream");
+		assert.equal(
+			mock.calls.some((c) => c.command === "fs.write_raw"),
+			false,
+			"raw fetch success must bypass base64 JSON bridge",
+		);
+
+		const echoed = await invokeBinary("bin.echo", rawPayload, {
+			responseType: "bytes",
+		});
+		assert.deepEqual(echoed, new Uint8Array([42, 43, 44]));
+
+		const fallbackRes = await invokeBinary("fs.write_fallback", rawPayload, {
+			args: { root: "App" },
+			headers: { "X-Custom": "fb" },
+		});
+		assert.equal(fallbackRes, "fallback-ok");
+		assert.equal(bridgeFallbackHeaders?.["X-Custom"], "fb");
+		assert.equal(bridgeFallbackHeaders?.["X-Vulpi-Args"], JSON.stringify({ root: "App" }));
+	} finally {
+		globalThis.fetch = prevFetch;
+		if (globalThis.window) {
+			if (prevLocation === undefined) delete globalThis.window.location;
+			else globalThis.window.location = prevLocation;
+		}
 		uninstall();
 	}
 });
