@@ -1,7 +1,7 @@
 <div align="center">
 
 <a href="https://vulpi-apps.github.io/">
-  <img src="https://raw.githubusercontent.com/vulpi-apps/.github/main/assets/vulpi-hero-banner.png" width="780" alt="Vulpi — Web technologies. Native power. Built with V." />
+  <img src="https://raw.githubusercontent.com/vulpi-apps/.github/main/assets/vulpi-hero-banner.png" width="780" alt="Vulpi: Web technologies. Native power. Built with V." />
 </a>
 
 <h1><code>@vulpi-apps/*</code></h1>
@@ -159,4 +159,4 @@ node scripts/bump-version.mjs --check   # verify all 32 packages & lockfile alig
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

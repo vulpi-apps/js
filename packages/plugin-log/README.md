@@ -1,7 +1,7 @@
 <div align="center">
 
 <a href="https://vulpi-apps.github.io/">
-  <img src="https://raw.githubusercontent.com/vulpi-apps/.github/main/assets/vulpi-hero-banner.png" width="680" alt="Vulpi — Web technologies. Native power. Built with V." />
+  <img src="https://raw.githubusercontent.com/vulpi-apps/.github/main/assets/vulpi-hero-banner.png" width="680" alt="Vulpi: Web technologies. Native power. Built with V." />
 </a>
 
 <h1><code>@vulpi-apps/plugin-log</code></h1>
@@ -33,7 +33,7 @@ npm install @vulpi-apps/plugin-log
 import { log } from "@vulpi-apps/plugin-log";
 
 await log.info("Workspace loaded");
-await log.warn("Cache miss — rebuilding index");
+await log.warn("Cache miss, rebuilding index");
 await log.error("Failed to connect to sync endpoint");
 ```
 
@@ -49,4 +49,4 @@ await log.error("Failed to connect to sync endpoint");
 
 ## License
 
-MIT — see [LICENSE](https://github.com/vulpi-apps/js/blob/main/LICENSE).
+MIT. See [LICENSE](https://github.com/vulpi-apps/js/blob/main/LICENSE).

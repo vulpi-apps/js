@@ -22,4 +22,4 @@ await sub.stop();
 
 ## License
 
-MIT — see [LICENSE](https://github.com/vulpi-apps/js/blob/main/LICENSE).
+MIT. See [LICENSE](https://github.com/vulpi-apps/js/blob/main/LICENSE).

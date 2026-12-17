@@ -1,7 +1,7 @@
 <div align="center">
 
 <a href="https://vulpi-apps.github.io/">
-  <img src="https://raw.githubusercontent.com/vulpi-apps/.github/main/assets/vulpi-hero-banner.png" width="680" alt="Vulpi — Web technologies. Native power. Built with V." />
+  <img src="https://raw.githubusercontent.com/vulpi-apps/.github/main/assets/vulpi-hero-banner.png" width="680" alt="Vulpi: Web technologies. Native power. Built with V." />
 </a>
 
 <h1><code>@vulpi-apps/plugin-connectivity</code></h1>
@@ -55,4 +55,4 @@ const unlisten = onConnectivityChange((next) => {
 
 ## License
 
-MIT — see [LICENSE](https://github.com/vulpi-apps/js/blob/main/LICENSE).
+MIT. See [LICENSE](https://github.com/vulpi-apps/js/blob/main/LICENSE).

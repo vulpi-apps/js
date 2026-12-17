@@ -1,7 +1,7 @@
 <div align="center">
 
 <a href="https://vulpi-apps.github.io/">
-  <img src="https://raw.githubusercontent.com/vulpi-apps/.github/main/assets/vulpi-hero-banner.png" width="680" alt="Vulpi — Web technologies. Native power. Built with V." />
+  <img src="https://raw.githubusercontent.com/vulpi-apps/.github/main/assets/vulpi-hero-banner.png" width="680" alt="Vulpi: Web technologies. Native power. Built with V." />
 </a>
 
 <h1><code>@vulpi-apps/plugin-oauth</code></h1>
@@ -19,7 +19,7 @@
 
 ---
 
-`@vulpi-apps/plugin-oauth` implements RFC 8252 native desktop OAuth 2.0 + PKCE flows using the user's system browser and a loopback callback (`oauth.start_pkce`, `oauth.await_callback`, `oauth.exchange_code`) — no embedded login webviews.
+`@vulpi-apps/plugin-oauth` implements RFC 8252 native desktop OAuth 2.0 + PKCE flows using the user's system browser and a loopback callback (`oauth.start_pkce`, `oauth.await_callback`, `oauth.exchange_code`), without embedded login webviews.
 
 ## Install
 
@@ -64,4 +64,4 @@ const tokens = await oauthExchangeCode({
 
 ## License
 
-MIT — see [LICENSE](https://github.com/vulpi-apps/js/blob/main/LICENSE).
+MIT. See [LICENSE](https://github.com/vulpi-apps/js/blob/main/LICENSE).
