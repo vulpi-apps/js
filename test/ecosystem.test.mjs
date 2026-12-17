@@ -8,7 +8,7 @@ import { createStreamChannel, VulpiError } from "@vulpi-apps/api";
 import { createAutomationSession, createWebDriverSession } from "@vulpi-apps/automation";
 import { connectivity } from "@vulpi-apps/plugin-connectivity";
 import { fs as pluginFs, readTextFile, writeTextFile } from "@vulpi-apps/plugin-fs";
-import { cancelHttpStream, downloadFile, http, streamHttp } from "@vulpi-apps/plugin-http";
+import { cancelHttpStream, downloadFile, http, normalizeHttpStreamEvent, streamHttp } from "@vulpi-apps/plugin-http";
 import { i18n } from "@vulpi-apps/plugin-i18n";
 import { idle, userIdleMs } from "@vulpi-apps/plugin-idle";
 import { localhost } from "@vulpi-apps/plugin-localhost";
@@ -669,5 +669,114 @@ void asyncConfig;
 		assert.equal(tscRes.status, 0, `strict tsc check failed: ${tscRes.stdout}\n${tscRes.stderr}`);
 	} finally {
 		fs.rmSync(typeTmpDir, { recursive: true, force: true });
+	}
+});
+
+test("HTTP-1, HTTP-3, HTTP-9, HTTP-11, HTTP-12: plugin-http exposes OPTIONS, timeouts, redirect, autoDecompress, proxyUrl, rawHeaders, finalUrl", async () => {
+	let lastReqPayload = null;
+	let lastStreamPayload = null;
+	const mock = createMockBridge({
+		"http.request": (p) => {
+			lastReqPayload = JSON.parse(String(p));
+			return JSON.stringify({
+				status_code: 200,
+				headers: { "content-type": "application/json", "set-cookie": "a=1, b=2" },
+				raw_headers: [
+					["content-type", "application/json"],
+					["set-cookie", "a=1"],
+					["set-cookie", "b=2"],
+				],
+				body: '{"ok":true}',
+				final_url: "https://api.example.com/final",
+			});
+		},
+		"http.stream": (p) => {
+			lastStreamPayload = JSON.parse(String(p));
+			return "ok";
+		},
+	});
+	const uninstall = mock.install();
+	try {
+		const res = await http.request({
+			method: "OPTIONS",
+			url: "https://api.example.com/v1/cors",
+			headers: [
+				["X-Multi", "1"],
+				["X-Multi", "2"],
+			],
+			redirect: "follow",
+			maxRedirects: 8,
+			connectTimeoutMs: 2500,
+			timeoutMs: 15000,
+			autoDecompress: false,
+			proxyUrl: "http://127.0.0.1:8888",
+		});
+		assert.equal(lastReqPayload.method, "OPTIONS");
+		assert.equal(lastReqPayload.redirects, "follow");
+		assert.equal(lastReqPayload.max_redirects, 8);
+		assert.equal(lastReqPayload.connect_timeout_ms, 2500);
+		assert.equal(lastReqPayload.timeout_ms, 15000);
+		assert.equal(lastReqPayload.auto_decompress, false);
+		assert.equal(lastReqPayload.proxy_url, "http://127.0.0.1:8888");
+		assert.deepEqual(lastReqPayload.raw_headers, [
+			["X-Multi", "1"],
+			["X-Multi", "2"],
+		]);
+		assert.equal(lastReqPayload.headers["x-multi"], "1, 2");
+		assert.equal(res.final_url, "https://api.example.com/final");
+		assert.equal(res.finalUrl, "https://api.example.com/final");
+		assert.deepEqual(res.rawHeaders, [
+			["content-type", "application/json"],
+			["set-cookie", "a=1"],
+			["set-cookie", "b=2"],
+		]);
+
+		const events = [];
+		const ch = createStreamChannel("http-head-1", {
+			onData: (ev) => events.push(normalizeHttpStreamEvent(ev)),
+		});
+		await streamHttp(
+			{
+				url: "https://api.example.com/stream",
+				streamId: "hs-head-1",
+				redirect: "manual",
+				connectTimeoutMs: 1500,
+				timeoutMs: 9000,
+				decompress: false,
+				proxyUrl: "http://127.0.0.1:8888",
+			},
+			ch,
+		);
+		assert.equal(lastStreamPayload.redirects, "manual");
+		assert.equal(lastStreamPayload.connect_timeout_ms, 1500);
+		assert.equal(lastStreamPayload.timeout_ms, 9000);
+		assert.equal(lastStreamPayload.auto_decompress, false);
+		assert.equal(lastStreamPayload.proxy_url, "http://127.0.0.1:8888");
+
+		await mock.emit("channel:http-head-1:data", {
+			kind: "head",
+			status_code: 200,
+			raw_headers: [
+				["content-type", "text/event-stream"],
+				["set-cookie", "s=1"],
+			],
+			final_url: "https://api.example.com/stream",
+		});
+		await mock.emit("channel:http-head-1:data", {
+			kind: "chunk",
+			text: "data: hello\n\n",
+		});
+		await mock.emit("channel:http-head-1:end", {});
+
+		assert.equal(events[0].kind, "headers");
+		assert.equal(events[0].headers["content-type"], "text/event-stream");
+		assert.deepEqual(events[0].rawHeaders, [
+			["content-type", "text/event-stream"],
+			["set-cookie", "s=1"],
+		]);
+		assert.equal(events[0].finalUrl, "https://api.example.com/stream");
+		assert.equal(events[1].kind, "chunk");
+	} finally {
+		uninstall();
 	}
 });

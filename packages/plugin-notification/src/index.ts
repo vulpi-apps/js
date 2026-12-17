@@ -3,7 +3,7 @@ import { invoke, listen, VulpiError, type Unsubscribe, type VulpiHandler } from 
 export interface NotificationOptions {
 	id?: string;
 	title: string;
-	body: string;
+	body?: string;
 	actionLabel?: string;
 	action_label?: string;
 }
@@ -40,8 +40,15 @@ export async function showNotification(options: NotificationOptions): Promise<No
 	if (typeof options.title !== "string" || options.title.length === 0) {
 		throw new VulpiError("invalid_argument", "notification.show: title must be a non-empty string");
 	}
-	if (typeof options.body !== "string") {
+	if (options.title.includes("\0")) {
+		throw new VulpiError("invalid_argument", "notification.show: title contains NUL byte");
+	}
+	const body = options.body === undefined ? "" : options.body;
+	if (typeof body !== "string") {
 		throw new VulpiError("invalid_argument", "notification.show: body must be a string");
+	}
+	if (body.includes("\0")) {
+		throw new VulpiError("invalid_argument", "notification.show: body contains NUL byte");
 	}
 	const actionLabel = options.action_label ?? options.actionLabel;
 	const raw = await invoke<unknown>(
@@ -49,7 +56,7 @@ export async function showNotification(options: NotificationOptions): Promise<No
 		JSON.stringify({
 			...(options.id ? { id: options.id } : {}),
 			title: options.title,
-			body: options.body,
+			body,
 			...(actionLabel ? { action_label: actionLabel } : {}),
 		}),
 	);

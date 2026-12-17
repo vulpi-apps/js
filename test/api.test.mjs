@@ -6,6 +6,7 @@ import {
 	binaryResourceUrl,
 	buildBinaryIpcHeaders,
 	cancel,
+	Channel,
 	checkGrant,
 	chunkBinaryPayload,
 	convertFileSrc,
@@ -457,4 +458,198 @@ test("mobile platform detection, Android bridge transport inspection, and mobile
 	} finally {
 		uninstall();
 	}
+});
+
+test("IPC-2: pre-invoke maxPayloadBytes check rejects oversized invoke and invokeBinary payloads", async () => {
+	const mock = createMockBridge({
+		"echo.str": (p) => p,
+		"echo.bin": (_b) => "ok",
+	});
+	mock.limits = { maxPayloadBytes: 16 };
+	const uninstall = mock.install();
+	try {
+		assert.equal(await invoke("echo.str", "0123456789abcdef"), "0123456789abcdef");
+		await assert.rejects(
+			invoke("echo.str", "0123456789abcdef!"),
+			(e) => e instanceof VulpiError && e.code === "payload_too_large",
+		);
+		assert.equal(
+			mock.calls.filter((c) => c.command === "echo.str").length,
+			1,
+			"oversized payload must be rejected before invoking bridge",
+		);
+
+		await assert.rejects(
+			invokeBinary("echo.bin", new Uint8Array(17)),
+			(e) => e instanceof VulpiError && e.code === "payload_too_large",
+		);
+		assert.equal(
+			mock.calls.filter((c) => c.command === "echo.bin").length,
+			0,
+		);
+	} finally {
+		uninstall();
+	}
+});
+
+test("IPC-3 & IPC-4: invokeBinary options overload, headers, and responseType 'bytes' normalization", async () => {
+	const mock = createMockBridge({
+		"upload.opts": (envJson, opts) => {
+			const parsed = JSON.parse(String(envJson));
+			return JSON.stringify({
+				mime: parsed.mime_type,
+				len: parsed.total_bytes,
+				root: parsed.root,
+				xCustom: opts?.headers?.["X-Custom"] ?? null,
+				xArgs: opts?.headers?.["X-Vulpi-Args"] ?? null,
+			});
+		},
+		"download.raw": () => new Uint8Array([10, 20, 30]).buffer,
+		"download.b64": () => JSON.stringify({ data_b64: "AQIDBA==" }),
+		"download.ipcbin": () => "vulpi://ipc-bin/tok-42",
+	});
+	const uninstall = mock.install();
+	const prevFetch = globalThis.fetch;
+	globalThis.fetch = async (url) => {
+		assert.equal(String(url), "vulpi://ipc-bin/tok-42");
+		return new Response(new Uint8Array([9, 8, 7, 6]), { status: 200 });
+	};
+	try {
+		const res = JSON.parse(
+			await invokeBinary("upload.opts", new Uint8Array([1, 2, 3]), {
+				mimeType: "image/png",
+				args: { root: "Cache" },
+				headers: { "X-Custom": "yes" },
+			}),
+		);
+		assert.deepEqual(res, {
+			mime: "image/png",
+			len: 3,
+			root: "Cache",
+			xCustom: "yes",
+			xArgs: JSON.stringify({ root: "Cache" }),
+		});
+
+		const rawBytes = await invoke("download.raw", undefined, { responseType: "bytes" });
+		assert.ok(rawBytes instanceof Uint8Array);
+		assert.deepEqual(rawBytes, new Uint8Array([10, 20, 30]));
+
+		const b64Bytes = await invokeBinary(
+			"download.b64",
+			new Uint8Array([1]),
+			{ responseType: "bytes" },
+		);
+		assert.deepEqual(b64Bytes, new Uint8Array([1, 2, 3, 4]));
+
+		const ipcBinBytes = await invoke("download.ipcbin", undefined, { responseType: "bytes" });
+		assert.deepEqual(ipcBinBytes, new Uint8Array([9, 8, 7, 6]));
+	} finally {
+		globalThis.fetch = prevFetch;
+		uninstall();
+	}
+});
+
+test("IPC-5 & IPC-6: Channel stops on throw by default, supports stopOnError=false, and decodes binary frames", async () => {
+	const mock = createMockBridge();
+	const closeCalls = [];
+	mock.closeChannel = (id) => closeCalls.push(id);
+	const uninstall = mock.install();
+	try {
+		const seen = [];
+		let caughtErr = null;
+		const ch = createStreamChannel("thr-1", {
+			onData: (payload) => {
+				seen.push(payload);
+				if (seen.length === 2) {
+					throw new Error("listener exploded");
+				}
+			},
+			onError: (err) => {
+				caughtErr = err;
+			},
+		});
+
+		await mock.emit("channel:thr-1:data", {
+			kind: "bytes",
+			seq: 1,
+			data_b64: "AQID",
+		});
+		await mock.emit("channel:thr-1:data", {
+			kind: "bytes",
+			seq: 2,
+			data_b64: "BAUG",
+		});
+		await mock.emit("channel:thr-1:data", {
+			kind: "bytes",
+			seq: 3,
+			data_b64: "BwgJ",
+		});
+
+		assert.equal(seen.length, 2);
+		assert.ok(seen[0] instanceof Uint8Array);
+		assert.deepEqual(seen[0], new Uint8Array([1, 2, 3]));
+		assert.deepEqual(seen[1], new Uint8Array([4, 5, 6]));
+		assert.equal(ch.closed, true);
+		assert.match(caughtErr?.message ?? "", /listener exploded/);
+		assert.equal(mock.listenerCount("channel:thr-1:data"), 0);
+		assert.ok(closeCalls.includes("thr-1"));
+		assert.ok(mock.cancelledIds.includes("thr-1"));
+
+		// Default non-stream Channel also stops on throw
+		let plainCount = 0;
+		let plainErr = null;
+		const plainCh = new Channel("plain:ev");
+		plainCh.onerror = (e) => {
+			plainErr = e;
+		};
+		plainCh.onmessage = () => {
+			plainCount += 1;
+			throw new Error("plain throw");
+		};
+		await mock.emit("plain:ev", "first");
+		await mock.emit("plain:ev", "second");
+		assert.equal(plainCount, 1);
+		assert.equal(plainCh.closed, true);
+		assert.match(plainErr?.message ?? "", /plain throw/);
+
+		// stopOnError: false keeps channel open
+		const kept = [];
+		const softErrs = [];
+		const softCh = createStreamChannel("soft-1", {
+			stopOnError: false,
+			onData: (v) => {
+				if (v === "bad") throw new Error("soft error");
+				kept.push(v);
+			},
+			onError: (e) => softErrs.push(e.message),
+		});
+		await mock.emit("channel:soft-1:data", "ok1");
+		await mock.emit("channel:soft-1:data", "bad");
+		await mock.emit("channel:soft-1:data", "ok2");
+		assert.equal(softCh.closed, false);
+		assert.deepEqual(kept, ["ok1", "ok2"]);
+		assert.deepEqual(softErrs, ["soft error"]);
+		softCh.close();
+	} finally {
+		uninstall();
+	}
+});
+
+test("SCH-8: convertFileSrc preserves POSIX backslashes as %5C and converts Windows separators", () => {
+	assert.equal(
+		convertFileSrc("/tmp/back\\slash.png"),
+		"asset://localhost/tmp/back%5Cslash.png",
+	);
+	assert.equal(
+		convertFileSrc("/home/alice/a\\b\\c.txt"),
+		"asset://localhost/home/alice/a%5Cb%5Cc.txt",
+	);
+	assert.equal(
+		convertFileSrc("C:\\Users\\Alice\\file #1.png"),
+		"asset://localhost/C%3A/Users/Alice/file%20%231.png",
+	);
+	assert.equal(
+		convertFileSrc("\\\\server\\share\\clip.mp4"),
+		"asset://localhost/server/share/clip.mp4",
+	);
 });

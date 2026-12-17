@@ -22,6 +22,7 @@ import {
 	Menu,
 	menu,
 	onMenuAction,
+	onMenuClosed,
 	popupMenu,
 	PredefinedMenuItem,
 	setAccelerator,
@@ -294,6 +295,96 @@ test("Track C-2 @vulpi-apps/plugin-sidecar supports streaming Channel, stdin, ca
 
 		await assert.rejects(
 			() => runSidecar(""),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
+	} finally {
+		uninstall();
+	}
+});
+
+test("NAT-8, NAT-9, NAT-12, NAT-18, NAT-19: plugin-menu roles/about/popup/onMenuClosed and plugin-notification empty body", async () => {
+	let lastMenuPayload = null;
+	let lastPopupPayload = null;
+	let lastNotifPayload = null;
+	const mock = createMockBridge({
+		"menu.set": (p) => {
+			lastMenuPayload = JSON.parse(String(p));
+			return "ok";
+		},
+		"menu.popup": (p) => {
+			lastPopupPayload = JSON.parse(String(p));
+			return "ok";
+		},
+		"notification.show": (p) => {
+			lastNotifPayload = JSON.parse(String(p));
+			return JSON.stringify({ id: "notif-empty", state: "submitted" });
+		},
+	});
+	const uninstall = mock.install();
+	try {
+		const m = await Menu.new([
+			{
+				id: "edit",
+				label: "Edit",
+				children: [PredefinedMenuItem.Undo(), PredefinedMenuItem.Redo()],
+			},
+			PredefinedMenuItem.WindowMenu("Window", [
+				PredefinedMenuItem.Minimize(),
+				PredefinedMenuItem.Maximize(),
+			]),
+			PredefinedMenuItem.HelpMenu("Help", [
+				PredefinedMenuItem.About({
+					appName: "Dez",
+					version: "0.20.0",
+					website: "https://vulpi.dev",
+					websiteLabel: "Vulpi Home",
+					iconRgba: {
+						data: new Uint8Array([255, 0, 0, 255]),
+						width: 1,
+						height: 1,
+					},
+				}),
+			]),
+			{ id: "win-alias", label: "WinAlias", role: "windowMenu", children: [] },
+			{ id: "help-alias", label: "HelpAlias", role: "helpMenu", children: [] },
+		]);
+		await m.setAsAppMenu();
+		assert.equal(lastMenuPayload.items[0].children[0].role, "undo");
+		assert.equal(lastMenuPayload.items[0].children[1].role, "redo");
+		assert.equal(lastMenuPayload.items[1].role, "window_menu");
+		assert.equal(lastMenuPayload.items[1].children[0].role, "minimize");
+		assert.equal(lastMenuPayload.items[1].children[1].role, "maximize");
+		assert.equal(lastMenuPayload.items[2].role, "help_menu");
+		assert.equal(lastMenuPayload.items[2].children[0].about_options.website_label, "Vulpi Home");
+		assert.deepEqual(lastMenuPayload.items[2].children[0].about_options.icon_rgba, [255, 0, 0, 255]);
+		assert.equal(lastMenuPayload.items[2].children[0].about_options.icon_width, 1);
+		assert.equal(lastMenuPayload.items[2].children[0].about_options.icon_height, 1);
+		assert.equal(lastMenuPayload.items[3].role, "window_menu");
+		assert.equal(lastMenuPayload.items[4].role, "help_menu");
+
+		await popupMenu([{ id: "ctx-1", label: "Action" }], { x: 120, y: 240 });
+		assert.equal(lastPopupPayload.x, 120);
+		assert.equal(lastPopupPayload.y, 240);
+		await m.popup({ x: 10, y: 20 });
+		assert.equal(lastPopupPayload.x, 10);
+		assert.equal(lastPopupPayload.y, 20);
+
+		const closedEvents = [];
+		const offClosed = onMenuClosed((ev) => closedEvents.push(ev));
+		await mock.emit("menu:closed", JSON.stringify({ reason: "dismissed" }));
+		assert.deepEqual(closedEvents, [{ reason: "dismissed" }]);
+		offClosed();
+
+		const notifEmpty = await showNotification({ title: "Status", body: "" });
+		assert.equal(notifEmpty.id, "notif-empty");
+		assert.equal(lastNotifPayload.body, "");
+
+		const notifOmitted = await showNotification({ title: "Only Title" });
+		assert.equal(notifOmitted.id, "notif-empty");
+		assert.equal(lastNotifPayload.body, "");
+
+		await assert.rejects(
+			showNotification({ title: "Bad", body: null }),
 			(e) => e instanceof VulpiError && e.code === "invalid_argument",
 		);
 	} finally {

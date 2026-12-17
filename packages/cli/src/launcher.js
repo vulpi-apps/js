@@ -328,27 +328,73 @@ export function signalExitCode(signal) {
 }
 
 /**
+ * Build the child process environment for `runCli`.
+ * Inherits `process.env` unless `options.inheritEnv === false`, overlays
+ * `options.env`, and sets `VULPI_DEV_URL` / `VULPI_BEFORE_DEV_COMMAND` when
+ * `devUrl` / `beforeDevCommand` options are provided.
+ */
+export function buildCliEnv(options = {}) {
+	const base = options.inheritEnv === false ? {} : { ...process.env };
+	const merged = { ...base };
+	if (options.env && typeof options.env === "object") {
+		for (const [k, v] of Object.entries(options.env)) {
+			if (v === undefined) {
+				delete merged[k];
+			} else {
+				merged[k] = String(v);
+			}
+		}
+	}
+	if (typeof options.devUrl === "string" && options.devUrl.trim().length > 0) {
+		const trimmed = options.devUrl.trim();
+		if (trimmed.includes("\0") || trimmed.includes("\n") || trimmed.includes("\r")) {
+			throw new TypeError("runCli: devUrl must not contain control characters");
+		}
+		merged.VULPI_DEV_URL = trimmed;
+	}
+	if (
+		typeof options.beforeDevCommand === "string" &&
+		options.beforeDevCommand.trim().length > 0
+	) {
+		const trimmed = options.beforeDevCommand.trim();
+		if (trimmed.includes("\0") || trimmed.includes("\n") || trimmed.includes("\r")) {
+			throw new TypeError("runCli: beforeDevCommand must not contain control characters");
+		}
+		merged.VULPI_BEFORE_DEV_COMMAND = trimmed;
+	}
+	const cleaned = {};
+	for (const [k, v] of Object.entries(merged)) {
+		if (v !== undefined) {
+			cleaned[k] = String(v);
+		}
+	}
+	return cleaned;
+}
+
+/**
  * Spawn the resolved native `vulpi` binary with full stdio, signal, and exit-code forwarding.
  */
 export async function runCli(argv = [], options = {}) {
 	const stderr = options.stderr ?? process.stderr;
 	const platform = options.platform ?? process.platform;
-	const env = options.env ?? process.env;
+	const lookupEnv = options.env ?? process.env;
 	const proc = options.proc ?? process;
 
 	let resolved;
 	try {
-		resolved = resolveBinaryPath({ ...options, platform, env });
+		resolved = resolveBinaryPath({ ...options, platform, env: lookupEnv });
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		stderr.write(`[vulpi] ${message}\n`);
 		return 1;
 	}
 
+	const spawnEnv = buildCliEnv(options);
 	const spawnFn = options.spawnFn ?? spawn;
 	const child = spawnFn(resolved.binaryPath, argv, {
 		stdio: options.stdio ?? "inherit",
-		env,
+		env: spawnEnv,
+		...(options.cwd ? { cwd: options.cwd } : {}),
 		windowsHide: false,
 	});
 

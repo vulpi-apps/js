@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
+	buildCliEnv,
 	CLI_VERSION,
 	CliResolutionError,
 	detectLibc,
@@ -639,6 +640,62 @@ test("@vulpi-apps/cli passthrough preserves mobile dev, bundle, and doctor flags
 			assert.deepEqual(capturedArgs, argv);
 		}
 	} finally {
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+});
+
+test("PRE-1: runCli and buildCliEnv preserve inherited environment and forward devUrl / beforeDevCommand", async () => {
+	const prevTestVar = process.env.VULPI_TEST_INHERIT_ENV;
+	process.env.VULPI_TEST_INHERIT_ENV = "inherited-ok";
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vulpi-cli-env-"));
+	try {
+		const fakeBin = path.join(tmpDir, "vulpi");
+		fs.writeFileSync(fakeBin, "stub");
+
+		const merged = buildCliEnv({
+			env: { CUSTOM_FLAG: "1" },
+			devUrl: "http://127.0.0.1:5173",
+			beforeDevCommand: "npm run dev",
+		});
+		assert.equal(merged.VULPI_TEST_INHERIT_ENV, "inherited-ok");
+		assert.equal(merged.CUSTOM_FLAG, "1");
+		assert.equal(merged.VULPI_DEV_URL, "http://127.0.0.1:5173");
+		assert.equal(merged.VULPI_BEFORE_DEV_COMMAND, "npm run dev");
+
+		const isolated = buildCliEnv({
+			inheritEnv: false,
+			env: { ONLY_THIS: "yes" },
+		});
+		assert.equal(isolated.VULPI_TEST_INHERIT_ENV, undefined);
+		assert.equal(isolated.ONLY_THIS, "yes");
+
+		let capturedOpts = null;
+		const proc = new EventEmitter();
+		const child = new EventEmitter();
+		const code = await runCli(["dev"], {
+			platform: "linux",
+			env: { VULPI_CLI_BINARY: fakeBin },
+			devUrl: "http://127.0.0.1:5173",
+			beforeDevCommand: "npm run dev",
+			cwd: tmpDir,
+			proc,
+			spawnFn: (_bin, _args, opts) => {
+				capturedOpts = opts;
+				queueMicrotask(() => child.emit("exit", 0, null));
+				return child;
+			},
+		});
+		assert.equal(code, 0);
+		assert.equal(capturedOpts.cwd, tmpDir);
+		assert.equal(capturedOpts.env.VULPI_TEST_INHERIT_ENV, "inherited-ok");
+		assert.equal(capturedOpts.env.VULPI_DEV_URL, "http://127.0.0.1:5173");
+		assert.equal(capturedOpts.env.VULPI_BEFORE_DEV_COMMAND, "npm run dev");
+	} finally {
+		if (prevTestVar === undefined) {
+			delete process.env.VULPI_TEST_INHERIT_ENV;
+		} else {
+			process.env.VULPI_TEST_INHERIT_ENV = prevTestVar;
+		}
 		fs.rmSync(tmpDir, { recursive: true, force: true });
 	}
 });
