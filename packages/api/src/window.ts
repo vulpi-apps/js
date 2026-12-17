@@ -41,9 +41,27 @@ export interface GrantEntryLike {
 	expires_at?: number | null;
 }
 
+export type SnapshotFormat = "png" | "jpeg" | "jpg";
+
+export interface CaptureSnapshotOptions {
+	windowId?: number;
+	format?: SnapshotFormat;
+	quality?: number;
+	width?: number;
+	height?: number;
+}
+
+export interface SnapshotResult {
+	format: "png" | "jpeg";
+	mime_type: string;
+	bytes_len: number;
+	data_b64: string;
+}
+
 export interface WebviewHandle {
 	readonly label: string;
 	readonly windowId: number;
+	captureSnapshot(options?: Omit<CaptureSnapshotOptions, "windowId">): Promise<SnapshotResult>;
 	onDragDropEvent(handler: VulpiHandler<DragDropEvent>): Unsubscribe;
 }
 
@@ -82,6 +100,7 @@ export interface WindowHandle {
 	openDevtools(): Promise<void>;
 	gdkBackend(): Promise<GdkBackend>;
 	setStatusBar(options?: Omit<StatusBarOptions, "windowId">): Promise<void>;
+	captureSnapshot(options?: Omit<CaptureSnapshotOptions, "windowId">): Promise<SnapshotResult>;
 	close(): Promise<void>;
 	onMoved(handler: VulpiHandler<WindowPosition>): Unsubscribe;
 	onResized(handler: VulpiHandler<WindowSize>): Unsubscribe;
@@ -346,6 +365,9 @@ export function getCurrentWindow(labelOrOptions: string | WindowOptions = "main"
 		async setStatusBar(options: Omit<StatusBarOptions, "windowId"> = {}) {
 			await setStatusBar({ ...options, windowId });
 		},
+		async captureSnapshot(options: Omit<CaptureSnapshotOptions, "windowId"> = {}) {
+			return captureSnapshot({ ...options, windowId });
+		},
 		async close() {
 			await invoke("window.close", windowIdPayload(windowId));
 		},
@@ -382,6 +404,61 @@ export function getCurrentWindow(labelOrOptions: string | WindowOptions = "main"
 	};
 }
 
+export async function captureSnapshot(options: CaptureSnapshotOptions = {}): Promise<SnapshotResult> {
+	const format = (options.format ?? "png").trim().toLowerCase();
+	if (format !== "png" && format !== "jpeg" && format !== "jpg") {
+		throw new VulpiError(
+			"invalid_argument",
+			`webview.capture_snapshot: unsupported snapshot format "${String(options.format)}"`,
+		);
+	}
+	const quality = options.quality ?? 90;
+	if (typeof quality !== "number" || !Number.isInteger(quality) || quality < 1 || quality > 100) {
+		throw new VulpiError(
+			"invalid_argument",
+			"webview.capture_snapshot: quality must be an integer between 1 and 100",
+		);
+	}
+	const width = options.width ?? 0;
+	const height = options.height ?? 0;
+	if (
+		typeof width !== "number" ||
+		!Number.isInteger(width) ||
+		width < 0 ||
+		typeof height !== "number" ||
+		!Number.isInteger(height) ||
+		height < 0
+	) {
+		throw new VulpiError(
+			"invalid_argument",
+			"webview.capture_snapshot: width and height must be non-negative integers",
+		);
+	}
+	const raw = await invoke<unknown>(
+		"webview.capture_snapshot",
+		JSON.stringify({
+			window_id: options.windowId ?? 0,
+			format: format === "jpg" ? "jpeg" : format,
+			quality,
+			width,
+			height,
+		}),
+	);
+	const parsed = parseJson<Partial<SnapshotResult>>(raw, "webview.capture_snapshot");
+	const normFmt = parsed.format === "jpeg" ? "jpeg" : "png";
+	return {
+		format: normFmt,
+		mime_type:
+			typeof parsed.mime_type === "string" && parsed.mime_type.length > 0
+				? parsed.mime_type
+				: normFmt === "jpeg"
+					? "image/jpeg"
+					: "image/png",
+		bytes_len: typeof parsed.bytes_len === "number" ? parsed.bytes_len : 0,
+		data_b64: typeof parsed.data_b64 === "string" ? parsed.data_b64 : "",
+	};
+}
+
 export function getWindow(windowId: number): WindowHandle {
 	return getCurrentWindow({ windowId });
 }
@@ -391,6 +468,7 @@ export function getCurrentWebview(labelOrOptions: string | WindowOptions = "main
 	return {
 		label: win.label,
 		windowId: win.windowId,
+		captureSnapshot: win.captureSnapshot,
 		onDragDropEvent: win.onDragDropEvent,
 	};
 }

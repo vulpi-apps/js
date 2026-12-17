@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/api",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "Canonical TypeScript runtime SDK for Vulpi desktop applications",
   "type": "module",
   "main": "./dist/index.js",
@@ -34,6 +34,18 @@
     "./biometrics": {
       "types": "./dist/biometrics.d.ts",
       "import": "./dist/biometrics.js"
+    },
+    "./geolocation": {
+      "types": "./dist/geolocation.d.ts",
+      "import": "./dist/geolocation.js"
+    },
+    "./keyboard": {
+      "types": "./dist/keyboard.d.ts",
+      "import": "./dist/keyboard.js"
+    },
+    "./camera": {
+      "types": "./dist/camera.d.ts",
+      "import": "./dist/camera.js"
     }
   },
   "files": [

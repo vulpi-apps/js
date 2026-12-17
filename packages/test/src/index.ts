@@ -45,6 +45,8 @@ export interface MockBridge extends VulpiBridge {
 	emit(event: string, payload?: unknown): Promise<void>;
 	emitDeepLink(url: string): Promise<void>;
 	emitBackPressed(payload?: unknown): Promise<void>;
+	emitKeyboardWillShow(heightPx?: number, durationMs?: number): Promise<void>;
+	emitKeyboardWillHide(durationMs?: number): Promise<void>;
 	install(): Unsubscribe;
 	listenerCount(event: string): number;
 	clearCalls(): void;
@@ -227,6 +229,20 @@ export function createMockBridge(
 
 		async emitBackPressed(payload: unknown = {}) {
 			await mock.emit("mobile:back_pressed", payload);
+		},
+
+		async emitKeyboardWillShow(heightPx = 300, durationMs = 250) {
+			await mock.emit(
+				"keyboard:will_show",
+				JSON.stringify({ visible: true, height_px: heightPx, duration_ms: durationMs }),
+			);
+		},
+
+		async emitKeyboardWillHide(durationMs = 250) {
+			await mock.emit(
+				"keyboard:will_hide",
+				JSON.stringify({ visible: false, height_px: 0, duration_ms: durationMs }),
+			);
 		},
 
 		install() {
