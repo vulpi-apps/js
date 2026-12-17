@@ -435,7 +435,7 @@ test("@vulpi-apps/cli bundles and exports all 4 Draft 2020-12 JSON Schemas", asy
 
 test("bump-version.mjs enforces alignment and atomically bumps manifests + lockfile", () => {
 	const checkLive = bumpWorkspaceVersion(null, { rootDir: ROOT, checkOnly: true });
-	assert.equal(checkLive.packagesCount, 35);
+	assert.equal(checkLive.packagesCount, 38);
 	assert.equal(checkLive.changedFiles.length, 0);
 	assert.equal(normalizeVersion("v1.2.3-rc.1"), "1.2.3-rc.1");
 	assert.throws(() => normalizeVersion("not-a-semver"), /Invalid SemVer/);
@@ -604,4 +604,41 @@ test("@vulpi-apps/cli exports mobile targets/formats and synced mobile config sc
 		["arm64-v8a", "armeabi-v7a", "x86_64", "x86"],
 	);
 	assert.equal(configSchema.properties.mobile.properties.android.properties.permissions.type, "array");
+	assert.ok(Array.isArray(configSchema.$defs.bundleConfig.properties.resource_dirs.oneOf));
+});
+
+test("@vulpi-apps/cli passthrough preserves mobile dev, bundle, and doctor flags", async () => {
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vulpi-cli-mobile-"));
+	try {
+		const fakeBin = path.join(tmpDir, "vulpi");
+		fs.writeFileSync(fakeBin, "stub");
+		const invocations = [
+			["dev", "--target", "android", "--json"],
+			["dev", "--target", "ios-sim"],
+			["bundle", "--format", "apk"],
+			["bundle", "--format", "ipa"],
+			["doctor", "--target", "android", "--json"],
+			["doctor", "--target", "ios", "--json"],
+		];
+		for (const argv of invocations) {
+			let capturedArgs = null;
+			const proc = new EventEmitter();
+			const child = new EventEmitter();
+			const exitPromise = runCli(argv, {
+				platform: "linux",
+				env: { VULPI_CLI_BINARY: fakeBin },
+				proc,
+				spawnFn: (_bin, args) => {
+					capturedArgs = args;
+					queueMicrotask(() => child.emit("exit", 0, null));
+					return child;
+				},
+			});
+			const code = await exitPromise;
+			assert.equal(code, 0);
+			assert.deepEqual(capturedArgs, argv);
+		}
+	} finally {
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
 });

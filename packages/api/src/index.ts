@@ -952,6 +952,9 @@ export * from "./permissions.js";
 export * from "./haptics.js";
 export * from "./share.js";
 export * from "./biometrics.js";
+export * from "./geolocation.js";
+export * from "./keyboard.js";
+export * from "./camera.js";
 import { getCurrentWindow } from "./window.js";
 import type { VulpiMobilePlatform } from "./mobile.js";
 

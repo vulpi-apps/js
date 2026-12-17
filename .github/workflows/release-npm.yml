@@ -143,6 +143,9 @@ jobs:
             "vulpi-apps-plugin-haptics-${ver}.tgz"
             "vulpi-apps-plugin-share-${ver}.tgz"
             "vulpi-apps-plugin-biometrics-${ver}.tgz"
+            "vulpi-apps-plugin-geolocation-${ver}.tgz"
+            "vulpi-apps-plugin-keyboard-${ver}.tgz"
+            "vulpi-apps-plugin-camera-${ver}.tgz"
             "vulpi-apps-sdk-${ver}.tgz"
           )
           registry_base="https://registry.npmjs.org"

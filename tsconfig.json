@@ -27,6 +27,9 @@
     { "path": "./packages/plugin-sidecar" },
     { "path": "./packages/plugin-haptics" },
     { "path": "./packages/plugin-share" },
-    { "path": "./packages/plugin-biometrics" }
+    { "path": "./packages/plugin-biometrics" },
+    { "path": "./packages/plugin-geolocation" },
+    { "path": "./packages/plugin-keyboard" },
+    { "path": "./packages/plugin-camera" }
   ]
 }

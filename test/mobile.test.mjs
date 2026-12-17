@@ -2,8 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
 	biometrics,
+	camera,
+	captureSnapshot,
+	geolocation,
 	getSafeAreaInsets,
 	haptics,
+	keyboard,
 	mobile,
 	onBackPressed,
 	onDeepLink,
@@ -13,33 +17,51 @@ import {
 	VulpiError,
 } from "@vulpi-apps/api";
 import { biometrics as apiBiometrics } from "@vulpi-apps/api/biometrics";
+import { camera as apiCamera } from "@vulpi-apps/api/camera";
+import { geolocation as apiGeolocation } from "@vulpi-apps/api/geolocation";
 import { haptics as apiHaptics } from "@vulpi-apps/api/haptics";
+import { keyboard as apiKeyboard } from "@vulpi-apps/api/keyboard";
 import { mobile as apiMobile } from "@vulpi-apps/api/mobile";
 import { permissions as apiPermissions } from "@vulpi-apps/api/permissions";
 import { share as apiShare } from "@vulpi-apps/api/share";
-import { getCurrentWindow } from "@vulpi-apps/api/window";
+import {
+	captureSnapshot as winCaptureSnapshot,
+	getCurrentWebview,
+	getCurrentWindow,
+} from "@vulpi-apps/api/window";
 import { biometrics as pluginBiometrics } from "@vulpi-apps/plugin-biometrics";
+import { camera as pluginCamera } from "@vulpi-apps/plugin-camera";
 import { connectivity } from "@vulpi-apps/plugin-connectivity";
+import { geolocation as pluginGeolocation } from "@vulpi-apps/plugin-geolocation";
 import { haptics as pluginHaptics } from "@vulpi-apps/plugin-haptics";
+import { keyboard as pluginKeyboard } from "@vulpi-apps/plugin-keyboard";
 import { os as pluginOs } from "@vulpi-apps/plugin-os";
 import { power } from "@vulpi-apps/plugin-power";
 import { canShare, share as pluginShare } from "@vulpi-apps/plugin-share";
 import {
 	biometrics as sdkBiometrics,
+	camera as sdkCamera,
+	captureSnapshot as sdkCaptureSnapshot,
 	connectivity as sdkConnectivity,
+	geolocation as sdkGeolocation,
 	haptics as sdkHaptics,
+	keyboard as sdkKeyboard,
 	mobile as sdkMobile,
 	permissions as sdkPermissions,
 	power as sdkPower,
 	share as sdkShare,
 } from "@vulpi-apps/sdk";
 import { biometrics as sdkBiometricsSub } from "@vulpi-apps/sdk/biometrics";
+import { camera as sdkCameraSub } from "@vulpi-apps/sdk/camera";
 import { connectivity as sdkConnectivitySub } from "@vulpi-apps/sdk/connectivity";
+import { geolocation as sdkGeolocationSub } from "@vulpi-apps/sdk/geolocation";
 import { haptics as sdkHapticsSub } from "@vulpi-apps/sdk/haptics";
+import { keyboard as sdkKeyboardSub } from "@vulpi-apps/sdk/keyboard";
 import { mobile as sdkMobileSub } from "@vulpi-apps/sdk/mobile";
 import { permissions as sdkPermissionsSub } from "@vulpi-apps/sdk/permissions";
 import { power as sdkPowerSub } from "@vulpi-apps/sdk/power";
 import { share as sdkShareSub } from "@vulpi-apps/sdk/share";
+import { captureSnapshot as pkgWinCaptureSnapshot } from "@vulpi-apps/window";
 import { assertCapabilityDenied, assertIpcCalled, createMockBridge } from "@vulpi-apps/test";
 
 test("mobile and P0 plugin subpath exports align across api, plugins, and sdk", () => {
@@ -70,6 +92,25 @@ test("mobile and P0 plugin subpath exports align across api, plugins, and sdk", 
 	assert.equal(sdkPowerSub, power);
 	assert.equal(sdkConnectivity, connectivity);
 	assert.equal(sdkConnectivitySub, connectivity);
+
+	assert.equal(apiGeolocation, geolocation);
+	assert.equal(pluginGeolocation, geolocation);
+	assert.equal(sdkGeolocation, geolocation);
+	assert.equal(sdkGeolocationSub, geolocation);
+
+	assert.equal(apiKeyboard, keyboard);
+	assert.equal(pluginKeyboard, keyboard);
+	assert.equal(sdkKeyboard, keyboard);
+	assert.equal(sdkKeyboardSub, keyboard);
+
+	assert.equal(apiCamera, camera);
+	assert.equal(pluginCamera, camera);
+	assert.equal(sdkCamera, camera);
+	assert.equal(sdkCameraSub, camera);
+
+	assert.equal(winCaptureSnapshot, captureSnapshot);
+	assert.equal(sdkCaptureSnapshot, captureSnapshot);
+	assert.equal(pkgWinCaptureSnapshot, captureSnapshot);
 });
 
 test("haptics, share, biometrics, permissions, statusBar, deep links, and back button", async () => {
@@ -294,6 +335,178 @@ test("mobile and P0 plugin client validation and capability denial fail closed",
 			(e) => e instanceof VulpiError && e.code === "invalid_argument",
 		);
 		await assertCapabilityDenied(() => biometrics.isAvailable(), "biometrics.is_available");
+	} finally {
+		uninstall();
+	}
+});
+
+test("geolocation, keyboard, camera, and webview.capture_snapshot work cleanly over MockBridge", async () => {
+	const mock = createMockBridge(
+		{
+			"geolocation.get_current_position": (raw) => {
+				const args = JSON.parse(String(raw));
+				assert.equal(args.enable_high_accuracy, true);
+				return JSON.stringify({
+					latitude: 37.7749,
+					longitude: -122.4194,
+					accuracy: 5,
+					altitude: 12,
+					altitude_accuracy: 3,
+					heading: 90,
+					speed: 1.5,
+					timestamp_ms: 1700000000000,
+				});
+			},
+			"geolocation.watch_position": () => JSON.stringify({ watch_id: "watch-1" }),
+			"geolocation.clear_watch": (raw) => {
+				const args = JSON.parse(String(raw));
+				assert.equal(args.watch_id, "watch-1");
+				return JSON.stringify({ cleared: true });
+			},
+			"keyboard.show": () => '{"ok":true}',
+			"keyboard.hide": () => '{"ok":true}',
+			"keyboard.set_resize_mode": (raw) => {
+				const args = JSON.parse(String(raw));
+				return JSON.stringify({ mode: args.mode });
+			},
+			"camera.capture_photo": () =>
+				JSON.stringify({
+					cancelled: false,
+					assets: [
+						{
+							path: "/sandbox/photo.jpg",
+							mime_type: "image/jpeg",
+							width: 1280,
+							height: 720,
+							size_bytes: 1024,
+							data_b64: "",
+						},
+					],
+				}),
+			"camera.pick_image": () =>
+				JSON.stringify({
+					cancelled: false,
+					assets: [{ path: "/sandbox/pick.png", mime_type: "image/png", width: 640, height: 480, size_bytes: 512, data_b64: "" }],
+				}),
+			"camera.scan_barcode": () => JSON.stringify({ cancelled: false, value: "https://vulpi.dev", format: "qr" }),
+			"webview.capture_snapshot": (raw) => {
+				const args = JSON.parse(String(raw));
+				return JSON.stringify({
+					format: args.format,
+					mime_type: args.format === "jpeg" ? "image/jpeg" : "image/png",
+					bytes_len: 12,
+					data_b64: "iVBORw0KGgo=",
+				});
+			},
+		},
+		{
+			grantedCapabilities: [
+				"geolocation.get_current_position",
+				"geolocation.watch_position",
+				"geolocation.clear_watch",
+				"keyboard.show",
+				"keyboard.hide",
+				"keyboard.set_resize_mode",
+				"camera.capture_photo",
+				"camera.pick_image",
+				"camera.scan_barcode",
+				"webview.capture_snapshot",
+			],
+		},
+	);
+	const uninstall = mock.install();
+	try {
+		const pos = await geolocation.getCurrentPosition({ enableHighAccuracy: true });
+		assert.equal(pos.latitude, 37.7749);
+		assert.equal(pos.longitude, -122.4194);
+
+		const updates = [];
+		const sub = await geolocation.watchPosition(
+			(upd) => updates.push(upd),
+			{ channelId: "geo-test-ch", minDistanceM: 10 },
+		);
+		assert.equal(sub.watchId, "watch-1");
+		await mock.emit("channel:geo-test-ch:data", {
+			channel_id: "geo-test-ch",
+			kind: "data",
+			payload: JSON.stringify({
+				watch_id: "watch-1",
+				position: { ...pos, latitude: 37.775 },
+				error: "",
+			}),
+		});
+		assert.equal(updates.length, 1);
+		assert.equal(updates[0].position.latitude, 37.775);
+		assert.equal(await sub.stop(), true);
+
+		const kbEvents = [];
+		const offShow = keyboard.onWillShow((ev) => kbEvents.push(ev));
+		const offHide = keyboard.onWillHide((ev) => kbEvents.push(ev));
+		await keyboard.show();
+		assert.equal(await keyboard.setResizeMode("body"), "body");
+		await mock.emitKeyboardWillShow(312, 220);
+		await keyboard.hide();
+		await mock.emitKeyboardWillHide(180);
+		assert.deepEqual(kbEvents, [
+			{ visible: true, height_px: 312, duration_ms: 220 },
+			{ visible: false, height_px: 0, duration_ms: 180 },
+		]);
+		offShow();
+		offHide();
+
+		const photo = await camera.capturePhoto({ quality: 90, facing: "back" });
+		assert.equal(photo.cancelled, false);
+		assert.equal(photo.assets[0].mime_type, "image/jpeg");
+
+		const picked = await camera.pickImage({ allowMultiple: true, limit: 3 });
+		assert.equal(picked.assets[0].path, "/sandbox/pick.png");
+
+		const qr = await camera.scanBarcode({ formats: ["qr"] });
+		assert.equal(qr.value, "https://vulpi.dev");
+		assert.equal(qr.format, "qr");
+
+		const snap = await captureSnapshot({ format: "png", quality: 95 });
+		assert.equal(snap.format, "png");
+		assert.equal(snap.bytes_len, 12);
+		const winSnap = await getCurrentWindow().captureSnapshot({ format: "jpg", quality: 80 });
+		assert.equal(winSnap.format, "jpeg");
+		const wvSnap = await getCurrentWebview().captureSnapshot({ format: "png" });
+		assert.equal(wvSnap.mime_type, "image/png");
+
+		assertIpcCalled(mock, "geolocation.watch_position");
+		assertIpcCalled(mock, "geolocation.clear_watch");
+		assertIpcCalled(mock, "webview.capture_snapshot");
+	} finally {
+		uninstall();
+	}
+});
+
+test("P1 mobile plugins and captureSnapshot fail closed on invalid args and capability denial", async () => {
+	const mock = createMockBridge({}, { grantedCapabilities: [] });
+	const uninstall = mock.install();
+	try {
+		await assert.rejects(
+			geolocation.getCurrentPosition({ timeoutMs: 0 }),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
+		await assert.rejects(
+			keyboard.setResizeMode("floating"),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
+		await assert.rejects(
+			camera.capturePhoto({ quality: 101 }),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
+		await assert.rejects(
+			camera.pickImage({ limit: 99 }),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
+		await assert.rejects(
+			captureSnapshot({ format: "bmp" }),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
+		await assertCapabilityDenied(() => camera.scanBarcode(), "camera.scan_barcode");
+		await assertCapabilityDenied(() => captureSnapshot(), "webview.capture_snapshot");
 	} finally {
 		uninstall();
 	}
