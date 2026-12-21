@@ -12,6 +12,7 @@ import {
 	onBackPressed,
 	onDeepLink,
 	permissions,
+	push,
 	setStatusBar,
 	share,
 	VulpiError,
@@ -23,6 +24,7 @@ import { haptics as apiHaptics } from "@vulpi-apps/api/haptics";
 import { keyboard as apiKeyboard } from "@vulpi-apps/api/keyboard";
 import { mobile as apiMobile } from "@vulpi-apps/api/mobile";
 import { permissions as apiPermissions } from "@vulpi-apps/api/permissions";
+import { push as apiPush } from "@vulpi-apps/api/push";
 import { share as apiShare } from "@vulpi-apps/api/share";
 import {
 	captureSnapshot as winCaptureSnapshot,
@@ -49,6 +51,7 @@ import {
 	mobile as sdkMobile,
 	permissions as sdkPermissions,
 	power as sdkPower,
+	push as sdkPush,
 	share as sdkShare,
 } from "@vulpi-apps/sdk";
 import { biometrics as sdkBiometricsSub } from "@vulpi-apps/sdk/biometrics";
@@ -60,6 +63,7 @@ import { keyboard as sdkKeyboardSub } from "@vulpi-apps/sdk/keyboard";
 import { mobile as sdkMobileSub } from "@vulpi-apps/sdk/mobile";
 import { permissions as sdkPermissionsSub } from "@vulpi-apps/sdk/permissions";
 import { power as sdkPowerSub } from "@vulpi-apps/sdk/power";
+import { push as sdkPushSub } from "@vulpi-apps/sdk/push";
 import { share as sdkShareSub } from "@vulpi-apps/sdk/share";
 import { captureSnapshot as pkgWinCaptureSnapshot } from "@vulpi-apps/window";
 import { assertCapabilityDenied, assertIpcCalled, createMockBridge } from "@vulpi-apps/test";
@@ -507,6 +511,138 @@ test("P1 mobile plugins and captureSnapshot fail closed on invalid args and capa
 		);
 		await assertCapabilityDenied(() => camera.scanBarcode(), "camera.scan_barcode");
 		await assertCapabilityDenied(() => captureSnapshot(), "webview.capture_snapshot");
+	} finally {
+		uninstall();
+	}
+});
+
+test("push client APIs and event streams work cleanly over MockBridge", async () => {
+	assert.equal(apiPush, push);
+	assert.equal(sdkPush, push);
+	assert.equal(sdkPushSub, push);
+
+	const mock = createMockBridge(
+		{
+			"push.get_permission_state": () =>
+				JSON.stringify({ state: "prompt", granted: false, can_ask_again: true, reason: "" }),
+			"push.request_permission": () =>
+				JSON.stringify({ state: "granted", granted: true, can_ask_again: false, reason: "" }),
+			"push.register": (raw) => {
+				const args = JSON.parse(String(raw));
+				return JSON.stringify({
+					endpoint: "https://ntfy.sh/up_vulpi_js_1",
+					token: "up_vulpi_js_1",
+					transport: args.transport === "auto" ? "unifiedpush" : args.transport,
+					distributor: args.distributor ?? "io.heckel.ntfy",
+					p256dh: "",
+					auth_secret: "",
+					registered_at_ms: 1700000000000,
+				});
+			},
+			"push.get_endpoint": () =>
+				JSON.stringify({
+					endpoint: "https://ntfy.sh/up_vulpi_js_1",
+					token: "up_vulpi_js_1",
+					transport: "unifiedpush",
+					distributor: "io.heckel.ntfy",
+					p256dh: "",
+					auth_secret: "",
+					registered_at_ms: 1700000000000,
+				}),
+			"push.deliver_incoming": (raw) => {
+				const args = JSON.parse(String(raw));
+				return JSON.stringify({
+					...args,
+					received_at_ms: 1700000001000,
+				});
+			},
+			"push.unregister": () => JSON.stringify({ unregistered: true }),
+		},
+		{
+			grantedCapabilities: [
+				"push.get_permission_state",
+				"push.request_permission",
+				"push.register",
+				"push.get_endpoint",
+				"push.deliver_incoming",
+				"push.unregister",
+			],
+		},
+	);
+	const uninstall = mock.install();
+	try {
+		const perm0 = await push.getPermissionState();
+		assert.equal(perm0.state, "prompt");
+		const perm1 = await push.requestPermission();
+		assert.equal(perm1.granted, true);
+
+		const reg = await push.register({
+			transport: "unifiedpush",
+			distributor: "io.heckel.ntfy",
+			topics: ["alerts"],
+		});
+		assert.equal(reg.endpoint, "https://ntfy.sh/up_vulpi_js_1");
+		assert.equal(reg.transport, "unifiedpush");
+
+		const ep = await push.getEndpoint();
+		assert.equal(ep.token, "up_vulpi_js_1");
+
+		const received = [];
+		const opened = [];
+		const refreshed = [];
+		const offRecv = push.onReceived((m) => received.push(m));
+		const offOpen = push.onOpened((m) => opened.push(m));
+		const offRef = push.onTokenRefreshed((r) => refreshed.push(r));
+
+		await mock.emit(
+			"push:received",
+			JSON.stringify({
+				id: "m-enc-1",
+				transport: "unifiedpush",
+				encrypted: true,
+				envelope: { content_encoding: "aes128gcm", ciphertext: "AAAA" },
+				received_at_ms: 1700000002000,
+			}),
+		);
+		await mock.emit(
+			"push:opened",
+			JSON.stringify({ id: "m-open-2", title: "Hi", body: "Tap", transport: "apns" }),
+		);
+		await mock.emit(
+			"push:token_refreshed",
+			JSON.stringify({
+				endpoint: "https://ntfy.sh/up_vulpi_js_2",
+				token: "up_vulpi_js_2",
+				transport: "unifiedpush",
+				distributor: "io.heckel.ntfy",
+			}),
+		);
+
+		assert.equal(received.length, 1);
+		assert.equal(received[0].encrypted, true);
+		assert.equal(received[0].envelope?.content_encoding, "aes128gcm");
+		assert.equal(opened.length, 1);
+		assert.equal(opened[0].id, "m-open-2");
+		assert.equal(refreshed.length, 1);
+		assert.equal(refreshed[0].token, "up_vulpi_js_2");
+
+		offRecv();
+		offOpen();
+		offRef();
+
+		const delivered = await push.deliverIncoming({
+			id: "local-1",
+			title: "Test",
+			body: "Body",
+			transport: "unifiedpush",
+		});
+		assert.equal(delivered.id, "local-1");
+		assert.equal(await push.unregister(), true);
+
+		await assert.rejects(
+			push.register({ transport: "bogus" }),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
 	} finally {
 		uninstall();
 	}
