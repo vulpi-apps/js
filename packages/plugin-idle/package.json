@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/plugin-idle",
-  "version": "0.20.1",
+  "version": "0.20.2",
   "description": "User idle-time IPC client for Vulpi desktop applications",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,7 +18,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@vulpi-apps/api": "0.20.1"
+    "@vulpi-apps/api": "0.20.2"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
