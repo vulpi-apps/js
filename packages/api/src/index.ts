@@ -1379,6 +1379,7 @@ export * from "./biometrics.js";
 export * from "./geolocation.js";
 export * from "./keyboard.js";
 export * from "./camera.js";
+export * from "./push.js";
 import { getCurrentWindow } from "./window.js";
 import type { VulpiMobilePlatform } from "./mobile.js";
 
