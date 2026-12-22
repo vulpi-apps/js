@@ -22,9 +22,21 @@ export type BaseDirectory =
 	| "Temp"
 	| (string & {});
 
+export interface PickedTargetRef {
+	token: string;
+}
+
+export type PathOrToken = string | PickedTargetRef;
+
 export interface FsRootOptions {
 	root?: BaseDirectory;
+	/** Optional one-time exact picked-target token issued by `dialog.open` / `dialog.save` (`SEC-6`). */
+	token?: string;
 }
+
+export type ReadFileOptions = FsRootOptions;
+export type WriteFileOptions = FsRootOptions;
+export type FsTokenOnlyOptions = Omit<FsRootOptions, "root" | "token">;
 
 export interface FsCopyOptions extends FsRootOptions {
 	dstRoot?: BaseDirectory;
@@ -37,6 +49,7 @@ export interface FsTreeOptions extends FsRootOptions {
 
 export interface FsExportOptions extends FsRootOptions {
 	overwrite?: boolean;
+	dstToken?: string;
 }
 
 export interface FsBytesOptions extends FsRootOptions {
@@ -79,6 +92,47 @@ function requirePath(path: unknown, caller: string, allowEmpty = false): string 
 	return path;
 }
 
+function requireToken(token: unknown, caller: string): string {
+	if (typeof token !== "string" || token.length === 0) {
+		throw new VulpiError("invalid_argument", `${caller}: token must be a non-empty string`);
+	}
+	if (token.includes("\n") || token.includes("\r") || token.includes("\0")) {
+		throw new VulpiError("invalid_argument", `${caller}: token contains invalid characters`);
+	}
+	return token;
+}
+
+function resolvePathOrToken(
+	pathOrToken: PathOrToken,
+	options: FsRootOptions | undefined,
+	caller: string,
+): { path?: string; token?: string } {
+	if (pathOrToken !== null && typeof pathOrToken === "object") {
+		if (options?.root !== undefined) {
+			throw new VulpiError(
+				"invalid_argument",
+				`${caller}: exact picked target token cannot be combined with root`,
+			);
+		}
+		const tokenVal = (pathOrToken as Partial<PickedTargetRef>).token;
+		return { token: requireToken(tokenVal, caller) };
+	}
+	if (options?.token !== undefined) {
+		if (options?.root !== undefined) {
+			throw new VulpiError(
+				"invalid_argument",
+				`${caller}: exact picked target token cannot be combined with root`,
+			);
+		}
+		const token = requireToken(options.token, caller);
+		if (typeof pathOrToken === "string" && pathOrToken.length === 0) {
+			return { token };
+		}
+		return { path: requirePath(pathOrToken, caller), token };
+	}
+	return { path: requirePath(pathOrToken, caller) };
+}
+
 function parseJsonValue<T>(raw: unknown, caller: string): T {
 	if (typeof raw === "string") {
 		try {
@@ -95,41 +149,79 @@ function parseJsonValue<T>(raw: unknown, caller: string): T {
 	});
 }
 
-export async function fsRead(path: string, options?: FsRootOptions): Promise<string> {
-	requirePath(path, "fs.read");
-	if (options?.root) {
-		return invoke<string>("fs.read", JSON.stringify({ root: options.root, path }));
+export async function fsRead(
+	pathOrToken: PathOrToken,
+	options?: ReadFileOptions,
+): Promise<string> {
+	const resolved = resolvePathOrToken(pathOrToken, options, "fs.read");
+	if (options?.root || resolved.token !== undefined) {
+		return invoke<string>(
+			"fs.read",
+			JSON.stringify({
+				...(options?.root ? { root: options.root } : {}),
+				...(resolved.path !== undefined ? { path: resolved.path } : {}),
+				...(resolved.token !== undefined ? { token: resolved.token } : {}),
+			}),
+		);
 	}
-	return invoke<string>("fs.read", path);
+	return invoke<string>("fs.read", resolved.path!);
 }
 
 export async function fsWrite(
-	path: string,
+	pathOrToken: PathOrToken,
 	content: string,
-	options?: FsRootOptions,
+	options?: WriteFileOptions,
 ): Promise<string> {
-	requirePath(path, "fs.write");
+	const resolved = resolvePathOrToken(pathOrToken, options, "fs.write");
 	if (typeof content !== "string") {
 		throw new VulpiError("invalid_argument", "fs.write: content must be a string");
 	}
-	if (options?.root) {
-		return invoke<string>("fs.write", JSON.stringify({ root: options.root, path, content }));
+	if (options?.root || resolved.token !== undefined) {
+		return invoke<string>(
+			"fs.write",
+			JSON.stringify({
+				...(options?.root ? { root: options.root } : {}),
+				...(resolved.path !== undefined ? { path: resolved.path } : {}),
+				...(resolved.token !== undefined ? { token: resolved.token } : {}),
+				content,
+			}),
+		);
 	}
-	return invoke<string>("fs.write", `${path}\n${content}`);
+	return invoke<string>("fs.write", `${resolved.path!}\n${content}`);
 }
 
-/** Alias for `fsRead`, reading a UTF-8 text file relative to a scoped root or granted absolute path. */
-export async function readTextFile(path: string, options?: FsRootOptions): Promise<string> {
-	return fsRead(path, options);
+/** Alias for `fsRead`, reading a UTF-8 text file relative to a scoped root, granted path, or exact picked token. */
+export async function readTextFile(
+	pathOrToken: PathOrToken,
+	options?: ReadFileOptions,
+): Promise<string> {
+	return fsRead(pathOrToken, options);
 }
 
-/** Writes a UTF-8 text file relative to a scoped root or granted absolute path, resolving to `void`. */
+/** Writes a UTF-8 text file relative to a scoped root, granted path, or exact picked token, resolving to `void`. */
 export async function writeTextFile(
-	path: string,
+	pathOrToken: PathOrToken,
 	content: string,
-	options?: FsRootOptions,
+	options?: WriteFileOptions,
 ): Promise<void> {
-	await fsWrite(path, content, options);
+	await fsWrite(pathOrToken, content, options);
+}
+
+/** Reads a UTF-8 text file authorized by a one-time exact picked-target token (`SEC-6`). */
+export async function readTextFileByToken(
+	token: string,
+	options?: FsTokenOnlyOptions,
+): Promise<string> {
+	return fsRead({ token: requireToken(token, "fs.read_text_file") }, options);
+}
+
+/** Writes a UTF-8 text file authorized by a one-time exact picked-target token (`SEC-6`). */
+export async function writeTextFileByToken(
+	token: string,
+	content: string,
+	options?: FsTokenOnlyOptions,
+): Promise<void> {
+	await fsWrite({ token: requireToken(token, "fs.write_text_file") }, content, options);
 }
 
 export async function fsList(path = "", options?: FsRootOptions): Promise<string[]> {
@@ -149,9 +241,19 @@ export async function fsList(path = "", options?: FsRootOptions): Promise<string
 	return raw === "" ? [] : raw.split("\n");
 }
 
-export async function fsStat(path: string, options?: FsRootOptions): Promise<FileStat> {
-	requirePath(path, "fs.stat");
-	const payload = options?.root ? JSON.stringify({ root: options.root, path }) : path;
+export async function fsStat(
+	pathOrToken: PathOrToken,
+	options?: FsRootOptions,
+): Promise<FileStat> {
+	const resolved = resolvePathOrToken(pathOrToken, options, "fs.stat");
+	const payload =
+		options?.root || resolved.token !== undefined
+			? JSON.stringify({
+					...(options?.root ? { root: options.root } : {}),
+					...(resolved.path !== undefined ? { path: resolved.path } : {}),
+					...(resolved.token !== undefined ? { token: resolved.token } : {}),
+				})
+			: resolved.path!;
 	const raw = await invoke<unknown>("fs.stat", payload);
 	const parsed = parseJsonValue<FileStat>(raw, "fs.stat");
 	if (Array.isArray(parsed)) {
@@ -263,35 +365,47 @@ export async function fsTempFolders(): Promise<string[]> {
 
 export async function fsExportFile(
 	src: string,
-	dstPath: string,
+	dstPathOrToken: PathOrToken,
 	options?: FsExportOptions,
 ): Promise<string> {
 	requirePath(src, "fs.export_file");
-	requirePath(dstPath, "fs.export_file");
+	const resolvedDst: { path?: string; token?: string } =
+		dstPathOrToken !== null && typeof dstPathOrToken === "object"
+			? { token: requireToken((dstPathOrToken as Partial<PickedTargetRef>).token, "fs.export_file") }
+			: options?.dstToken !== undefined || options?.token !== undefined
+				? {
+						...(typeof dstPathOrToken === "string" && dstPathOrToken.length > 0
+							? { path: requirePath(dstPathOrToken, "fs.export_file") }
+							: {}),
+						token: requireToken(options.dstToken ?? options.token, "fs.export_file"),
+					}
+				: { path: requirePath(dstPathOrToken, "fs.export_file") };
 	return invoke<string>(
 		"fs.export_file",
 		JSON.stringify({
 			...(options?.root ? { root: options.root } : {}),
 			src,
-			dst: dstPath,
+			...(resolvedDst.path !== undefined ? { dst: resolvedDst.path } : {}),
+			...(resolvedDst.token !== undefined ? { token: resolvedDst.token } : {}),
 			...(options?.overwrite !== undefined ? { overwrite: options.overwrite } : {}),
 		}),
 	);
 }
 
 export async function fsReadBytes(
-	path: string,
+	pathOrToken: PathOrToken,
 	options?: FsBytesOptions,
 ): Promise<Uint8Array> {
-	requirePath(path, "fs.read_bytes");
+	const resolved = resolvePathOrToken(pathOrToken, options, "fs.read_bytes");
 	const payload =
-		options?.root || options?.binary
+		options?.root || options?.binary || resolved.token !== undefined
 			? JSON.stringify({
 					...(options?.root ? { root: options.root } : {}),
-					path,
+					...(resolved.path !== undefined ? { path: resolved.path } : {}),
+					...(resolved.token !== undefined ? { token: resolved.token } : {}),
 					...(options?.binary ? { binary: true } : {}),
 				})
-			: path;
+			: resolved.path!;
 	const raw = await invoke<unknown>("fs.read_bytes", payload);
 	if (raw instanceof Uint8Array) return raw;
 	if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
@@ -359,18 +473,19 @@ export async function fsReadBytes(
 }
 
 export async function fsWriteBytes(
-	path: string,
+	pathOrToken: PathOrToken,
 	bytes: Uint8Array | ArrayBuffer,
 	options?: FsBytesOptions,
 ): Promise<string> {
-	requirePath(path, "fs.write_bytes");
+	const resolved = resolvePathOrToken(pathOrToken, options, "fs.write_bytes");
 	const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
 	if (options?.binary) {
 		const bridge = getBridge();
 		if (typeof bridge.invokeBinary === "function") {
 			const args: Record<string, unknown> = {
 				...(options?.root ? { root: options.root } : {}),
-				path,
+				...(resolved.path !== undefined ? { path: resolved.path } : {}),
+				...(resolved.token !== undefined ? { token: resolved.token } : {}),
 			};
 			return invokeBinary<string>("fs.write_bytes", arr, "application/octet-stream", {
 				args,
@@ -381,7 +496,8 @@ export async function fsWriteBytes(
 		"fs.write_bytes",
 		JSON.stringify({
 			...(options?.root ? { root: options.root } : {}),
-			path,
+			...(resolved.path !== undefined ? { path: resolved.path } : {}),
+			...(resolved.token !== undefined ? { token: resolved.token } : {}),
 			data_b64: encodeBase64(arr),
 		}),
 	);
@@ -392,6 +508,8 @@ export const fs = {
 	write: fsWrite,
 	readTextFile,
 	writeTextFile,
+	readTextFileByToken,
+	writeTextFileByToken,
 	list: fsList,
 	stat: fsStat,
 	mkdir: fsMkdir,

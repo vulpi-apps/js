@@ -16,8 +16,21 @@ import {
 	dialog,
 	message,
 	open,
+	openExact,
 	save,
+	saveExact,
 } from "@vulpi-apps/plugin-dialog";
+import {
+	fs as pluginFs,
+	fsExportFile,
+	fsReadBytes,
+	fsStat,
+	fsWriteBytes,
+	readTextFile,
+	readTextFileByToken,
+	writeTextFile,
+	writeTextFileByToken,
+} from "@vulpi-apps/plugin-fs";
 import {
 	Menu,
 	menu,
@@ -456,6 +469,165 @@ test("NAT-8, NAT-9, NAT-12, NAT-18, NAT-19: plugin-menu roles/about/popup/onMenu
 
 		await assert.rejects(
 			showNotification({ title: "Bad", body: null }),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
+	} finally {
+		uninstall();
+	}
+});
+
+test("SEC-6: @vulpi-apps/plugin-dialog exact tokens and @vulpi-apps/plugin-fs token-based read/write/export", async () => {
+	const fsCalls = [];
+	const mock = createMockBridge({
+		"dialog.open": (p) => {
+			const inp = JSON.parse(String(p));
+			if (inp.exact) {
+				return JSON.stringify({
+					cancelled: false,
+					path: "/tmp/picked-open.txt",
+					paths: ["/tmp/picked-open.txt", "/tmp/picked-2.txt"],
+					granted_ids: [],
+					token: "ptok-open-1",
+					tokens: ["ptok-open-1", "ptok-open-2"],
+				});
+			}
+			return JSON.stringify({
+				cancelled: false,
+				path: "/tmp/legacy-open.txt",
+				paths: ["/tmp/legacy-open.txt"],
+				granted_ids: ["g-legacy-1"],
+			});
+		},
+		"dialog.save": (p) => {
+			const inp = JSON.parse(String(p));
+			if (inp.exact) {
+				return JSON.stringify({
+					cancelled: false,
+					path: "/tmp/picked-save.txt",
+					paths: ["/tmp/picked-save.txt"],
+					granted_ids: [],
+					token: "ptok-save-1",
+					tokens: ["ptok-save-1"],
+				});
+			}
+			return JSON.stringify({
+				cancelled: false,
+				path: "/tmp/legacy-save.txt",
+				paths: ["/tmp/legacy-save.txt"],
+				granted_ids: ["g-legacy-2"],
+			});
+		},
+		"fs.read": (p) => {
+			fsCalls.push({ cmd: "fs.read", payload: JSON.parse(String(p)) });
+			return "content-from-token";
+		},
+		"fs.write": (p) => {
+			fsCalls.push({ cmd: "fs.write", payload: JSON.parse(String(p)) });
+			return '{"ok":true}';
+		},
+		"fs.read_bytes": (p) => {
+			fsCalls.push({ cmd: "fs.read_bytes", payload: JSON.parse(String(p)) });
+			return JSON.stringify({ data_b64: "AQID", size: 3 });
+		},
+		"fs.write_bytes": (p) => {
+			fsCalls.push({ cmd: "fs.write_bytes", payload: JSON.parse(String(p)) });
+			return '{"ok":true}';
+		},
+		"fs.stat": (p) => {
+			fsCalls.push({ cmd: "fs.stat", payload: JSON.parse(String(p)) });
+			return JSON.stringify({
+				size: 42,
+				is_dir: false,
+				is_file: true,
+				is_link: false,
+				modified_at: 1000,
+				mode: 0o644,
+			});
+		},
+		"fs.export_file": (p) => {
+			fsCalls.push({ cmd: "fs.export_file", payload: JSON.parse(String(p)) });
+			return '{"ok":true}';
+		},
+	});
+	const uninstall = mock.install();
+	try {
+		// Backward-compatible non-exact dialog calls omit token fields
+		const legacyOpen = await open();
+		assert.equal(legacyOpen.path, "/tmp/legacy-open.txt");
+		assert.equal(legacyOpen.token, undefined);
+
+		// exact: true and openExact / saveExact return exact tokens
+		const exactOpen = await open({ multiple: true, exact: true });
+		assert.equal(exactOpen.path, "/tmp/picked-open.txt");
+		assert.equal(exactOpen.token, "ptok-open-1");
+		assert.deepEqual(exactOpen.tokens, ["ptok-open-1", "ptok-open-2"]);
+
+		const exactOpenHelper = await openExact({ multiple: true });
+		assert.equal(exactOpenHelper.token, "ptok-open-1");
+		assert.deepEqual(exactOpenHelper.tokens, ["ptok-open-1", "ptok-open-2"]);
+
+		const exactSave = await save({ defaultName: "out.txt", exact: true });
+		assert.equal(exactSave.token, "ptok-save-1");
+
+		const exactSaveHelper = await saveExact({ defaultName: "out.txt" });
+		assert.equal(exactSaveHelper.token, "ptok-save-1");
+		assert.deepEqual(exactSaveHelper.tokens, ["ptok-save-1"]);
+		assert.equal(dialog.openExact, openExact);
+		assert.equal(dialog.saveExact, saveExact);
+
+		// @vulpi-apps/plugin-fs accepts { token }, options.token, and *ByToken helpers without raw paths
+		assert.equal(await readTextFile({ token: exactOpen.token }), "content-from-token");
+		assert.equal(await readTextFile("", { token: "ptok-open-2" }), "content-from-token");
+		assert.equal(await readTextFileByToken("ptok-open-3"), "content-from-token");
+
+		await writeTextFile({ token: exactSave.token }, "hello exact");
+		await writeTextFile("", "hello opts", { token: "ptok-save-2" });
+		await writeTextFileByToken("ptok-save-3", "hello helper");
+
+		assert.deepEqual(
+			await fsReadBytes({ token: "ptok-bin-read" }),
+			new Uint8Array([1, 2, 3]),
+		);
+		await fsWriteBytes({ token: "ptok-bin-write" }, new Uint8Array([4, 5]));
+		const statByRef = await fsStat({ token: "ptok-stat-1" });
+		assert.equal(statByRef.size, 42);
+		const statByOpts = await fsStat("", { token: "ptok-stat-2" });
+		assert.equal(statByOpts.is_file, true);
+		await fsExportFile("local/out.txt", { token: "ptok-export" }, { root: "App", overwrite: true });
+
+		assert.deepEqual(fsCalls, [
+			{ cmd: "fs.read", payload: { token: "ptok-open-1" } },
+			{ cmd: "fs.read", payload: { token: "ptok-open-2" } },
+			{ cmd: "fs.read", payload: { token: "ptok-open-3" } },
+			{ cmd: "fs.write", payload: { token: "ptok-save-1", content: "hello exact" } },
+			{ cmd: "fs.write", payload: { token: "ptok-save-2", content: "hello opts" } },
+			{ cmd: "fs.write", payload: { token: "ptok-save-3", content: "hello helper" } },
+			{ cmd: "fs.read_bytes", payload: { token: "ptok-bin-read" } },
+			{ cmd: "fs.write_bytes", payload: { token: "ptok-bin-write", data_b64: "BAU=" } },
+			{ cmd: "fs.stat", payload: { token: "ptok-stat-1" } },
+			{ cmd: "fs.stat", payload: { token: "ptok-stat-2" } },
+			{
+				cmd: "fs.export_file",
+				payload: { root: "App", src: "local/out.txt", token: "ptok-export", overwrite: true },
+			},
+		]);
+		assert.equal(pluginFs.readTextFileByToken, readTextFileByToken);
+		assert.equal(pluginFs.writeTextFileByToken, writeTextFileByToken);
+
+		await assert.rejects(
+			() => readTextFile({ token: "" }),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
+		await assert.rejects(
+			() => readTextFile({ token: "ptok-open-1" }, { root: "App" }),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
+		await assert.rejects(
+			() => fsStat({ token: "ptok-stat-1" }, { root: "App" }),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
+		await assert.rejects(
+			() => writeTextFileByToken("bad\ntoken", "x"),
 			(e) => e instanceof VulpiError && e.code === "invalid_argument",
 		);
 	} finally {

@@ -182,6 +182,73 @@ function bestEffortCancel(bridge: VulpiBridge, id: string): void {
 	}
 }
 
+/**
+ * Parses an IPC acknowledgment payload (`IPC-11`), accepting both uniform
+ * JSON (`{"ok":true}` / `{ ok: true }`) and legacy plain-text (`"ok"`,
+ * `"true"`, `true`).
+ */
+export function parseOkResponse(raw: unknown): boolean {
+	if (raw === true || raw === "true" || raw === "ok") {
+		return true;
+	}
+	if (raw === false || raw === "false") {
+		return false;
+	}
+	let obj: unknown = raw;
+	if (typeof raw === "string") {
+		const trimmed = raw.trim();
+		if (trimmed === "true" || trimmed === "ok") {
+			return true;
+		}
+		if (trimmed === "false") {
+			return false;
+		}
+		if (trimmed.startsWith("{")) {
+			try {
+				obj = JSON.parse(trimmed);
+			} catch {
+				return false;
+			}
+		}
+	}
+	if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+		const rec = obj as { ok?: unknown };
+		if (typeof rec.ok === "boolean") {
+			return rec.ok;
+		}
+	}
+	return false;
+}
+
+/**
+ * Decodes an IPC response payload (`IPC-11`), normalizing uniform JSON
+ * strings and objects while gracefully mapping legacy bare `"ok"` strings
+ * to `{ ok: true }`.
+ */
+export function decodeJsonResponse<T = unknown>(raw: unknown): T {
+	if (typeof raw === "string") {
+		const trimmed = raw.trim();
+		if (trimmed === "ok") {
+			return { ok: true } as T;
+		}
+		if (
+			trimmed.startsWith("{") ||
+			trimmed.startsWith("[") ||
+			trimmed === "true" ||
+			trimmed === "false" ||
+			trimmed === "null"
+		) {
+			try {
+				return JSON.parse(trimmed) as T;
+			} catch {
+				return raw as T;
+			}
+		}
+		return raw as T;
+	}
+	return raw as T;
+}
+
 export async function cancel(id: string): Promise<boolean> {
 	if (typeof id !== "string" || id.length === 0) {
 		throw new VulpiError("invalid_argument", "cancel: id must be a non-empty string");
@@ -191,7 +258,7 @@ export async function cancel(id: string): Promise<boolean> {
 		return Boolean(await bridge.cancel(id));
 	}
 	const res = await bridge.invoke("ipc.cancel", id);
-	return res === true || res === "true";
+	return parseOkResponse(res);
 }
 
 const sharedTextEncoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
@@ -1716,7 +1783,7 @@ export async function revokeAssetUrl(urlOrPath: string): Promise<boolean> {
 		"asset.revoke",
 		JSON.stringify({ target: urlOrPath }),
 	);
-	return raw === true || raw === "true" || raw === "ok";
+	return parseOkResponse(raw);
 }
 
 function requirePathArg(value: unknown, caller: string): string {
@@ -1830,7 +1897,7 @@ export async function revokeGrant(grantIdOrPath: string): Promise<boolean> {
 		"grant.revoke",
 		JSON.stringify({ id: grantIdOrPath }),
 	);
-	return raw === true || raw === "true" || raw === "ok";
+	return parseOkResponse(raw);
 }
 
 export const grants = {
