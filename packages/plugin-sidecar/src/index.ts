@@ -7,6 +7,13 @@ import {
 	type InvokeOptions,
 } from "@vulpi-apps/api";
 
+export type SidecarEndReason =
+	| "exited"
+	| "timed_out"
+	| "output_exceeded"
+	| "cancelled"
+	| "spawn_failed";
+
 export type SidecarStreamEvent =
 	| {
 			kind: "stdout" | "stderr";
@@ -22,6 +29,10 @@ export type SidecarStreamEvent =
 			command: string;
 			exit_code: number;
 			signal: number;
+			end_reason?: SidecarEndReason;
+			timed_out?: boolean;
+			output_exceeded?: boolean;
+			cancelled?: boolean;
 	  }
 	| {
 			kind: "error";
@@ -29,6 +40,7 @@ export type SidecarStreamEvent =
 			command: string;
 			message: string;
 			code: string;
+			end_reason?: SidecarEndReason;
 	  };
 
 export interface SidecarRunOptions extends Omit<InvokeOptions, "args"> {
@@ -64,6 +76,7 @@ export interface SidecarSyncRunResult {
 	command: string;
 	exit_code: number;
 	signal: number;
+	end_reason?: SidecarEndReason;
 	stdout_b64: string;
 	stderr_b64: string;
 	stdout_text: string;

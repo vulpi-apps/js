@@ -11,12 +11,20 @@ export interface NotificationOptions {
 export interface NotificationResult {
 	id: string;
 	state: "pending" | "submitted" | "failed" | string;
+	error?: string;
 }
 
 export interface NotificationActivatedEvent {
 	id: string;
 	action: string;
 	activation_token?: string;
+}
+
+export interface NotificationClosedEvent {
+	id: string;
+	reason?: string;
+	code?: number;
+	error?: string;
 }
 
 function parseJson<T>(raw: unknown, caller: string): T {
@@ -61,9 +69,11 @@ export async function showNotification(options: NotificationOptions): Promise<No
 		}),
 	);
 	const parsed = parseJson<Partial<NotificationResult>>(raw, "notification.show");
+	const errorText = typeof parsed.error === "string" && parsed.error.length > 0 ? parsed.error : undefined;
 	return {
 		id: typeof parsed.id === "string" ? parsed.id : "",
 		state: typeof parsed.state === "string" ? parsed.state : "submitted",
+		...(errorText !== undefined ? { error: errorText } : {}),
 	};
 }
 
@@ -88,9 +98,36 @@ export function onNotificationActivated(
 	});
 }
 
+export function onNotificationClosed(
+	handler: VulpiHandler<NotificationClosedEvent>,
+): Unsubscribe {
+	if (typeof handler !== "function") {
+		throw new VulpiError(
+			"invalid_argument",
+			"notification.onClosed: handler must be a function",
+		);
+	}
+	return listen<unknown>("notification:closed", (raw) => {
+		const parsed = parseJson<Partial<NotificationClosedEvent>>(raw, "notification:closed");
+		handler({
+			id: typeof parsed.id === "string" ? parsed.id : "",
+			...(typeof parsed.reason === "string" && parsed.reason.length > 0
+				? { reason: parsed.reason }
+				: {}),
+			...(typeof parsed.code === "number" && Number.isFinite(parsed.code)
+				? { code: parsed.code }
+				: {}),
+			...(typeof parsed.error === "string" && parsed.error.length > 0
+				? { error: parsed.error }
+				: {}),
+		});
+	});
+}
+
 export const notification = {
 	show: showNotification,
 	onActivated: onNotificationActivated,
+	onClosed: onNotificationClosed,
 } as const;
 
 export type NotificationClient = typeof notification;

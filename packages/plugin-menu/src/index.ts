@@ -45,6 +45,10 @@ export interface AboutOptions {
 	website_label?: string;
 	iconPath?: string;
 	icon_path?: string;
+	iconPng?: Uint8Array | number[] | string;
+	icon_png?: Uint8Array | number[] | string;
+	iconPngB64?: string;
+	icon_png_b64?: string;
 	iconRgba?: AboutIconRgba;
 	icon_rgba?: Uint8Array | number[];
 	iconWidth?: number;
@@ -54,6 +58,20 @@ export interface AboutOptions {
 }
 
 export type AboutMetadata = AboutOptions;
+
+export interface PredefinedUndoRedoOptions {
+	label?: string;
+	id?: string;
+	emitEventOnly?: boolean;
+	emit_event_only?: boolean;
+	customEvent?: boolean;
+	custom_event?: boolean;
+}
+
+export interface MenuAcceleratorUpdate {
+	id: string;
+	accelerator: string;
+}
 
 export interface MenuItem {
 	kind?: MenuItemKind;
@@ -67,6 +85,10 @@ export interface MenuItem {
 	isCheck?: boolean;
 	is_check?: boolean;
 	visible?: boolean;
+	emitEventOnly?: boolean;
+	emit_event_only?: boolean;
+	customEvent?: boolean;
+	custom_event?: boolean;
 	iconPath?: string;
 	icon_path?: string;
 	aboutOptions?: AboutOptions;
@@ -96,6 +118,8 @@ interface WireAboutOptions {
 	website: string;
 	website_label: string;
 	icon_path: string;
+	icon_png?: number[];
+	icon_png_b64?: string;
 	icon_rgba?: number[];
 	icon_width?: number;
 	icon_height?: number;
@@ -112,6 +136,7 @@ interface WireMenuItem {
 	checked: boolean;
 	is_check: boolean;
 	visible: boolean;
+	emit_event_only?: boolean;
 	icon_path: string;
 	about_options?: WireAboutOptions;
 }
@@ -132,6 +157,23 @@ function normalizeMenuRole(role?: MenuItemRoleInput): MenuItemRole {
 
 function serializeAboutOptions(opts?: AboutOptions): WireAboutOptions | undefined {
 	if (!opts) return undefined;
+	const iconPngRaw = opts.iconPng ?? opts.icon_png;
+	const iconPngB64 = opts.iconPngB64 ?? opts.icon_png_b64;
+	let serializedIconPng: number[] | undefined;
+	let serializedIconPngB64: string | undefined =
+		typeof iconPngB64 === "string" && iconPngB64.length > 0 ? iconPngB64 : undefined;
+	if (iconPngRaw !== undefined) {
+		if (iconPngRaw instanceof Uint8Array || Array.isArray(iconPngRaw)) {
+			serializedIconPng = Array.from(iconPngRaw);
+		} else if (typeof iconPngRaw === "string") {
+			serializedIconPngB64 = iconPngRaw;
+		} else {
+			throw new VulpiError(
+				"invalid_argument",
+				"menu: aboutOptions.iconPng must be a Uint8Array, number[], or base64 string",
+			);
+		}
+	}
 	const iconRgbaRaw = opts.iconRgba?.data ?? opts.icon_rgba;
 	const iconWidth = opts.iconRgba?.width ?? opts.icon_width ?? opts.iconWidth;
 	const iconHeight = opts.iconRgba?.height ?? opts.icon_height ?? opts.iconHeight;
@@ -170,6 +212,8 @@ function serializeAboutOptions(opts?: AboutOptions): WireAboutOptions | undefine
 		website: opts.website ?? "",
 		website_label: opts.website_label ?? opts.websiteLabel ?? "",
 		icon_path: opts.icon_path ?? opts.iconPath ?? "",
+		...(serializedIconPng !== undefined ? { icon_png: serializedIconPng } : {}),
+		...(serializedIconPngB64 !== undefined ? { icon_png_b64: serializedIconPngB64 } : {}),
 		...(iconRgbaRaw !== undefined ? { icon_rgba: Array.from(iconRgbaRaw) } : {}),
 		...(iconWidth !== undefined ? { icon_width: iconWidth } : {}),
 		...(iconHeight !== undefined ? { icon_height: iconHeight } : {}),
@@ -183,6 +227,9 @@ function serializeMenuItem(item: MenuItem): WireMenuItem {
 	const kind: MenuItemKind =
 		item.kind ?? (item.children && item.children.length > 0 ? "submenu" : "action");
 	const about = serializeAboutOptions(item.about_options ?? item.aboutOptions);
+	const emitEventOnly = Boolean(
+		item.emit_event_only ?? item.emitEventOnly ?? item.custom_event ?? item.customEvent ?? false,
+	);
 	return {
 		kind,
 		id: item.id ?? "",
@@ -194,6 +241,7 @@ function serializeMenuItem(item: MenuItem): WireMenuItem {
 		checked: Boolean(item.checked ?? false),
 		is_check: Boolean(item.is_check ?? item.isCheck ?? item.checked !== undefined),
 		visible: item.visible ?? true,
+		...(emitEventOnly ? { emit_event_only: true } : {}),
 		icon_path: item.icon_path ?? item.iconPath ?? "",
 		...(about ? { about_options: about } : {}),
 	};
@@ -212,11 +260,45 @@ export const PredefinedMenuItem = {
 			aboutOptions: options,
 		};
 	},
-	Undo(label = "Undo"): MenuItem {
-		return { kind: "action", role: "undo", id: "undo", label };
+	Undo(labelOrOptions: string | PredefinedUndoRedoOptions = "Undo"): MenuItem {
+		if (typeof labelOrOptions === "string") {
+			return { kind: "action", role: "undo", id: "undo", label: labelOrOptions };
+		}
+		const opts = labelOrOptions ?? {};
+		const emitEventOnly = Boolean(
+			opts.emitEventOnly ??
+				opts.emit_event_only ??
+				opts.customEvent ??
+				opts.custom_event ??
+				false,
+		);
+		return {
+			kind: "action",
+			role: "undo",
+			id: opts.id ?? "undo",
+			label: opts.label ?? "Undo",
+			...(emitEventOnly ? { emitEventOnly: true, customEvent: true } : {}),
+		};
 	},
-	Redo(label = "Redo"): MenuItem {
-		return { kind: "action", role: "redo", id: "redo", label };
+	Redo(labelOrOptions: string | PredefinedUndoRedoOptions = "Redo"): MenuItem {
+		if (typeof labelOrOptions === "string") {
+			return { kind: "action", role: "redo", id: "redo", label: labelOrOptions };
+		}
+		const opts = labelOrOptions ?? {};
+		const emitEventOnly = Boolean(
+			opts.emitEventOnly ??
+				opts.emit_event_only ??
+				opts.customEvent ??
+				opts.custom_event ??
+				false,
+		);
+		return {
+			kind: "action",
+			role: "redo",
+			id: opts.id ?? "redo",
+			label: opts.label ?? "Redo",
+			...(emitEventOnly ? { emitEventOnly: true, customEvent: true } : {}),
+		};
 	},
 	Cut(label = "Cut"): MenuItem {
 		return { kind: "action", role: "cut", id: "cut", label };
@@ -299,6 +381,39 @@ export async function setAccelerator(id: string, accelerator: string): Promise<v
 		"menu.set_accelerator",
 		JSON.stringify({ id, accelerator: String(accelerator ?? "") }),
 	);
+}
+
+export async function setAccelerators(
+	updates: Record<string, string> | readonly MenuAcceleratorUpdate[],
+): Promise<void> {
+	const normalized: Record<string, string> = {};
+	if (Array.isArray(updates)) {
+		for (const entry of updates) {
+			if (!entry || typeof entry.id !== "string" || entry.id.length === 0) {
+				throw new VulpiError(
+					"invalid_argument",
+					"menu.set_accelerators: each entry must have a non-empty string id",
+				);
+			}
+			normalized[entry.id] = String(entry.accelerator ?? "");
+		}
+	} else if (updates && typeof updates === "object") {
+		for (const [id, accelerator] of Object.entries(updates)) {
+			if (id.length === 0) {
+				throw new VulpiError(
+					"invalid_argument",
+					"menu.set_accelerators: all item ids must be non-empty strings",
+				);
+			}
+			normalized[id] = String(accelerator ?? "");
+		}
+	} else {
+		throw new VulpiError(
+			"invalid_argument",
+			"menu.set_accelerators: updates must be a record or array of { id, accelerator }",
+		);
+	}
+	await invoke("menu.set_accelerators", JSON.stringify({ accelerators: normalized }));
 }
 
 export async function setChecked(id: string, checked: boolean): Promise<void> {
@@ -393,6 +508,7 @@ export const menu = {
 	setAsAppMenu,
 	popup: popupMenu,
 	setAccelerator,
+	setAccelerators,
 	setChecked,
 	setEnabled,
 	onAction: onMenuAction,

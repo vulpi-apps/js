@@ -6,7 +6,17 @@ import {
 	type InvokeOptions,
 } from "@vulpi-apps/api";
 
-export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS";
+export const HTTP_NO_TIMEOUT_MS = -1;
+
+export type HttpMethod =
+	| "GET"
+	| "POST"
+	| "PUT"
+	| "DELETE"
+	| "PATCH"
+	| "HEAD"
+	| "OPTIONS"
+	| (string & {});
 
 export type HttpHeaderTuple = [string, string];
 
@@ -20,6 +30,19 @@ export type HttpBody =
 
 export type HttpRedirectPolicy = number | boolean | "follow" | "manual" | "error";
 
+export type CrossOriginBodyRedirectPolicy = "allow" | "strip_body_to_get" | "refuse";
+
+export interface HttpErrorDetails {
+	message: string;
+	code?: string;
+	stage?: string;
+	url?: string;
+	os_error?: string;
+	osError?: string;
+	status_code?: number;
+	statusCode?: number;
+}
+
 export interface HttpRequestOptions extends Omit<InvokeOptions, "headers"> {
 	method?: HttpMethod;
 	url: string;
@@ -29,7 +52,12 @@ export interface HttpRequestOptions extends Omit<InvokeOptions, "headers"> {
 	redirect?: HttpRedirectPolicy;
 	redirects?: HttpRedirectPolicy;
 	maxRedirects?: number;
+	noCrossOriginBodyRedirect?: boolean;
+	crossOriginBodyRedirectPolicy?: CrossOriginBodyRedirectPolicy;
+	noTimeout?: boolean;
 	connectTimeoutMs?: number;
+	idleTimeoutMs?: number;
+	totalTimeoutMs?: number;
 	timeoutMs?: number;
 	maxBytes?: number;
 	autoDecompress?: boolean;
@@ -58,11 +86,23 @@ export type HttpStreamHeadersEvent = {
 	url?: string;
 };
 
+export type HttpStreamErrorEvent = {
+	kind: "error";
+	message: string;
+	code?: string;
+	stage?: string;
+	url?: string;
+	os_error?: string;
+	osError?: string;
+	status_code?: number;
+	statusCode?: number;
+};
+
 export type HttpStreamEvent =
 	| HttpStreamHeadersEvent
 	| { kind: "chunk"; data_b64?: string; text?: string; bytes?: number }
 	| { kind: "done"; total_bytes?: number; status_code?: number }
-	| { kind: "error"; message: string; code?: string };
+	| HttpStreamErrorEvent;
 
 export interface HttpStreamOptions extends HttpRequestOptions {
 	streamId?: string;
@@ -84,9 +124,14 @@ export interface HttpDownloadOptions extends Omit<InvokeOptions, "headers"> {
 	redirect?: HttpRedirectPolicy;
 	redirects?: HttpRedirectPolicy;
 	maxRedirects?: number;
+	noCrossOriginBodyRedirect?: boolean;
+	crossOriginBodyRedirectPolicy?: CrossOriginBodyRedirectPolicy;
 	maxBytes?: number;
 	contentTypes?: string[];
+	noTimeout?: boolean;
 	connectTimeoutMs?: number;
+	idleTimeoutMs?: number;
+	totalTimeoutMs?: number;
 	timeoutMs?: number;
 	autoDecompress?: boolean;
 	decompress?: boolean;
@@ -205,12 +250,190 @@ function serializeRequestHeaders(
 	};
 }
 
-function validatePositiveIntOpt(value: unknown, field: string, caller: string): number | undefined {
+function validateTimeoutOpt(value: unknown, field: string, caller: string): number | undefined {
 	if (value === undefined) return undefined;
-	if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
-		throw new VulpiError("invalid_argument", `${caller}: ${field} must be a non-negative number`);
+	if (
+		typeof value !== "number" ||
+		!Number.isFinite(value) ||
+		(value < 0 && value !== HTTP_NO_TIMEOUT_MS)
+	) {
+		throw new VulpiError(
+			"invalid_argument",
+			`${caller}: ${field} must be a non-negative number or ${HTTP_NO_TIMEOUT_MS} (no timeout)`,
+		);
 	}
 	return value;
+}
+
+function validateCrossOriginRedirectPolicy(
+	policy: unknown,
+	caller: string,
+): CrossOriginBodyRedirectPolicy | undefined {
+	if (policy === undefined) return undefined;
+	if (policy !== "allow" && policy !== "strip_body_to_get" && policy !== "refuse") {
+		throw new VulpiError(
+			"invalid_argument",
+			`${caller}: crossOriginBodyRedirectPolicy must be "allow", "strip_body_to_get", or "refuse"`,
+		);
+	}
+	return policy;
+}
+
+function resolveInvokeTimeoutMs(
+	noTimeout: boolean | undefined,
+	timeoutMs: number | undefined,
+	totalTimeoutMs: number | undefined,
+): number | undefined {
+	if (noTimeout || timeoutMs === HTTP_NO_TIMEOUT_MS || totalTimeoutMs === HTTP_NO_TIMEOUT_MS) {
+		return undefined;
+	}
+	if (typeof timeoutMs === "number" && timeoutMs > 0) {
+		return timeoutMs;
+	}
+	if (typeof totalTimeoutMs === "number" && totalTimeoutMs > 0) {
+		return totalTimeoutMs;
+	}
+	return undefined;
+}
+
+function normalizeHttpErrorFields(obj: Record<string, unknown>): HttpErrorDetails {
+	const stage = typeof obj.stage === "string" && obj.stage.length > 0 ? obj.stage : undefined;
+	const url = typeof obj.url === "string" && obj.url.length > 0 ? obj.url : undefined;
+	const osError =
+		typeof obj.osError === "string" && obj.osError.length > 0
+			? obj.osError
+			: typeof obj.os_error === "string" && obj.os_error.length > 0
+				? obj.os_error
+				: undefined;
+	const statusCodeRaw = obj.statusCode ?? obj.status_code;
+	const statusCode =
+		typeof statusCodeRaw === "number" && Number.isFinite(statusCodeRaw)
+			? statusCodeRaw
+			: undefined;
+	const code = typeof obj.code === "string" && obj.code.length > 0 ? obj.code : undefined;
+	const message =
+		typeof obj.message === "string"
+			? obj.message
+			: typeof obj.error === "string"
+				? obj.error
+				: "";
+	return {
+		message,
+		...(code !== undefined ? { code } : {}),
+		...(stage !== undefined ? { stage } : {}),
+		...(url !== undefined ? { url } : {}),
+		...(osError !== undefined ? { os_error: osError, osError } : {}),
+		...(statusCode !== undefined ? { status_code: statusCode, statusCode } : {}),
+	};
+}
+
+function isAsciiWhitespace(ch: number): boolean {
+	return ch === 0x20 || ch === 0x09 || ch === 0x0a || ch === 0x0d || ch === 0x0b || ch === 0x0c;
+}
+
+function isStageChar(ch: number): boolean {
+	return (ch >= 0x61 && ch <= 0x7a) || (ch >= 0x41 && ch <= 0x5a) || ch === 0x5f;
+}
+
+function parseBracketHttpError(
+	trimmed: string,
+): { stage: string; url: string; osError: string } | null {
+	if (!trimmed.startsWith("[")) {
+		return null;
+	}
+	const closeIdx = trimmed.indexOf("]", 1);
+	if (closeIdx <= 1) {
+		return null;
+	}
+	const stage = trimmed.slice(1, closeIdx);
+	for (let i = 0; i < stage.length; i += 1) {
+		if (!isStageChar(stage.charCodeAt(i))) {
+			return null;
+		}
+	}
+	let pos = closeIdx + 1;
+	const afterBracket = pos;
+	while (pos < trimmed.length && isAsciiWhitespace(trimmed.charCodeAt(pos))) {
+		pos += 1;
+	}
+	if (pos === afterBracket || pos >= trimmed.length) {
+		return null;
+	}
+	const urlStart = pos;
+	while (pos < trimmed.length && !isAsciiWhitespace(trimmed.charCodeAt(pos))) {
+		pos += 1;
+	}
+	const urlToken = trimmed.slice(urlStart, pos);
+	if (urlToken.length < 2 || !urlToken.endsWith(":")) {
+		return null;
+	}
+	const url = urlToken.slice(0, -1);
+	while (pos < trimmed.length && isAsciiWhitespace(trimmed.charCodeAt(pos))) {
+		pos += 1;
+	}
+	if (pos >= trimmed.length) {
+		return null;
+	}
+	const osError = trimmed.slice(pos);
+	return { stage, url, osError };
+}
+
+export function parseHttpError(err: unknown): HttpErrorDetails | null {
+	if (err && typeof err === "object") {
+		const rec = err as Record<string, unknown>;
+		if (
+			typeof rec.stage === "string" ||
+			typeof rec.os_error === "string" ||
+			typeof rec.osError === "string" ||
+			typeof rec.url === "string"
+		) {
+			return normalizeHttpErrorFields(rec);
+		}
+		if ("cause" in rec && rec.cause && typeof rec.cause === "object") {
+			const nested = normalizeHttpErrorFields(rec.cause as Record<string, unknown>);
+			if (nested.stage || nested.url || nested.os_error) {
+				return nested;
+			}
+		}
+		if (typeof rec.message === "string") {
+			const trimmed = rec.message.trim();
+			if (trimmed.startsWith("{")) {
+				try {
+					const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+					if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+						return normalizeHttpErrorFields(parsed);
+					}
+				} catch {
+					// fall through
+				}
+			}
+			const bracketMatch = parseBracketHttpError(trimmed);
+			if (bracketMatch) {
+				return {
+					stage: bracketMatch.stage,
+					url: bracketMatch.url,
+					os_error: bracketMatch.osError,
+					osError: bracketMatch.osError,
+					message: trimmed,
+					...(typeof rec.code === "string" ? { code: rec.code } : {}),
+				};
+			}
+		}
+	}
+	if (typeof err === "string") {
+		const trimmed = err.trim();
+		if (trimmed.startsWith("{")) {
+			try {
+				const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+				if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+					return normalizeHttpErrorFields(parsed);
+				}
+			} catch {
+				return null;
+			}
+		}
+	}
+	return null;
 }
 
 function validateProxyUrl(proxyUrl: unknown, caller: string): string | undefined {
@@ -298,6 +521,12 @@ export function normalizeHttpStreamEvent(raw: unknown): HttpStreamEvent {
 			...(finalUrl !== undefined ? { final_url: finalUrl, finalUrl, url: finalUrl } : {}),
 		};
 	}
+	if (kindRaw === "error") {
+		return {
+			kind: "error",
+			...normalizeHttpErrorFields(obj),
+		};
+	}
 	return obj as unknown as HttpStreamEvent;
 }
 
@@ -314,12 +543,24 @@ export async function httpRequest(options: HttpRequestOptions): Promise<HttpResp
 	const serializedBody = serializeBody(options.body);
 	const serializedHeaders = serializeRequestHeaders(options.headers, options.rawHeaders);
 	const effectiveRedirect = options.redirect ?? options.redirects;
-	const connectTimeoutMs = validatePositiveIntOpt(
+	const crossOriginPolicy = validateCrossOriginRedirectPolicy(
+		options.crossOriginBodyRedirectPolicy,
+		"http.request",
+	);
+	const connectTimeoutMs = validateTimeoutOpt(
 		options.connectTimeoutMs,
 		"connectTimeoutMs",
 		"http.request",
 	);
-	const timeoutMs = validatePositiveIntOpt(options.timeoutMs, "timeoutMs", "http.request");
+	const idleTimeoutMs = validateTimeoutOpt(options.idleTimeoutMs, "idleTimeoutMs", "http.request");
+	const totalTimeoutMs = validateTimeoutOpt(
+		options.totalTimeoutMs,
+		"totalTimeoutMs",
+		"http.request",
+	);
+	const timeoutMs = validateTimeoutOpt(options.timeoutMs, "timeoutMs", "http.request");
+	const effectiveTimeoutMs =
+		options.noTimeout === true && timeoutMs === undefined ? HTTP_NO_TIMEOUT_MS : timeoutMs;
 	const effectiveDecompress = options.autoDecompress ?? options.decompress;
 	const proxyUrl = validateProxyUrl(options.proxyUrl, "http.request");
 
@@ -330,15 +571,24 @@ export async function httpRequest(options: HttpRequestOptions): Promise<HttpResp
 		...(serializedBody !== undefined ? { body: serializedBody } : {}),
 		...(effectiveRedirect !== undefined ? { redirects: effectiveRedirect } : {}),
 		...(options.maxRedirects !== undefined ? { max_redirects: options.maxRedirects } : {}),
+		...(options.noCrossOriginBodyRedirect !== undefined
+			? { no_cross_origin_body_redirect: Boolean(options.noCrossOriginBodyRedirect) }
+			: {}),
+		...(crossOriginPolicy !== undefined
+			? { cross_origin_body_redirect_policy: crossOriginPolicy }
+			: {}),
+		...(options.noTimeout !== undefined ? { no_timeout: Boolean(options.noTimeout) } : {}),
 		...(connectTimeoutMs !== undefined ? { connect_timeout_ms: connectTimeoutMs } : {}),
-		...(timeoutMs !== undefined ? { timeout_ms: timeoutMs } : {}),
+		...(idleTimeoutMs !== undefined ? { idle_timeout_ms: idleTimeoutMs } : {}),
+		...(totalTimeoutMs !== undefined ? { total_timeout_ms: totalTimeoutMs } : {}),
+		...(effectiveTimeoutMs !== undefined ? { timeout_ms: effectiveTimeoutMs } : {}),
 		...(options.maxBytes !== undefined ? { max_bytes: options.maxBytes } : {}),
 		...(effectiveDecompress !== undefined ? { auto_decompress: effectiveDecompress } : {}),
 		...(proxyUrl !== undefined ? { proxy_url: proxyUrl } : {}),
 	});
 	const raw = await invoke<unknown>("http.request", payload, {
 		signal: options.signal,
-		timeoutMs,
+		timeoutMs: resolveInvokeTimeoutMs(options.noTimeout, timeoutMs, totalTimeoutMs),
 		...(options.requestId ? { requestId: options.requestId } : {}),
 	});
 	return normalizeHttpResponse(raw, "http.request");
@@ -374,12 +624,24 @@ export async function streamHttp(
 	const serializedBody = serializeBody(options.body);
 	const serializedHeaders = serializeRequestHeaders(options.headers, options.rawHeaders);
 	const effectiveRedirect = options.redirect ?? options.redirects;
-	const connectTimeoutMs = validatePositiveIntOpt(
+	const crossOriginPolicy = validateCrossOriginRedirectPolicy(
+		options.crossOriginBodyRedirectPolicy,
+		"http.stream",
+	);
+	const connectTimeoutMs = validateTimeoutOpt(
 		options.connectTimeoutMs,
 		"connectTimeoutMs",
 		"http.stream",
 	);
-	const timeoutMs = validatePositiveIntOpt(options.timeoutMs, "timeoutMs", "http.stream");
+	const idleTimeoutMs = validateTimeoutOpt(options.idleTimeoutMs, "idleTimeoutMs", "http.stream");
+	const totalTimeoutMs = validateTimeoutOpt(
+		options.totalTimeoutMs,
+		"totalTimeoutMs",
+		"http.stream",
+	);
+	const timeoutMs = validateTimeoutOpt(options.timeoutMs, "timeoutMs", "http.stream");
+	const effectiveTimeoutMs =
+		options.noTimeout === true && timeoutMs === undefined ? HTTP_NO_TIMEOUT_MS : timeoutMs;
 	const effectiveDecompress = options.autoDecompress ?? options.decompress;
 	const proxyUrl = validateProxyUrl(options.proxyUrl, "http.stream");
 
@@ -401,15 +663,24 @@ export async function streamHttp(
 				...(serializedBody !== undefined ? { body: serializedBody } : {}),
 				...(effectiveRedirect !== undefined ? { redirects: effectiveRedirect } : {}),
 				...(options.maxRedirects !== undefined ? { max_redirects: options.maxRedirects } : {}),
+				...(options.noCrossOriginBodyRedirect !== undefined
+					? { no_cross_origin_body_redirect: Boolean(options.noCrossOriginBodyRedirect) }
+					: {}),
+				...(crossOriginPolicy !== undefined
+					? { cross_origin_body_redirect_policy: crossOriginPolicy }
+					: {}),
+				...(options.noTimeout !== undefined ? { no_timeout: Boolean(options.noTimeout) } : {}),
 				...(connectTimeoutMs !== undefined ? { connect_timeout_ms: connectTimeoutMs } : {}),
-				...(timeoutMs !== undefined ? { timeout_ms: timeoutMs } : {}),
+				...(idleTimeoutMs !== undefined ? { idle_timeout_ms: idleTimeoutMs } : {}),
+				...(totalTimeoutMs !== undefined ? { total_timeout_ms: totalTimeoutMs } : {}),
+				...(effectiveTimeoutMs !== undefined ? { timeout_ms: effectiveTimeoutMs } : {}),
 				...(options.maxBytes !== undefined ? { max_bytes: options.maxBytes } : {}),
 				...(effectiveDecompress !== undefined ? { auto_decompress: effectiveDecompress } : {}),
 				...(proxyUrl !== undefined ? { proxy_url: proxyUrl } : {}),
 			}),
 			{
 				signal,
-				timeoutMs,
+				timeoutMs: resolveInvokeTimeoutMs(options.noTimeout, timeoutMs, totalTimeoutMs),
 				requestId: options.requestId ?? streamId,
 			},
 		);
@@ -431,12 +702,28 @@ export async function downloadFile(options: HttpDownloadOptions): Promise<HttpDo
 	const url = requireUrl(options.url, "http.download");
 	const serializedHeaders = serializeRequestHeaders(options.headers, options.rawHeaders);
 	const effectiveRedirect = options.redirect ?? options.redirects;
-	const connectTimeoutMs = validatePositiveIntOpt(
+	const crossOriginPolicy = validateCrossOriginRedirectPolicy(
+		options.crossOriginBodyRedirectPolicy,
+		"http.download",
+	);
+	const connectTimeoutMs = validateTimeoutOpt(
 		options.connectTimeoutMs,
 		"connectTimeoutMs",
 		"http.download",
 	);
-	const timeoutMs = validatePositiveIntOpt(options.timeoutMs, "timeoutMs", "http.download");
+	const idleTimeoutMs = validateTimeoutOpt(
+		options.idleTimeoutMs,
+		"idleTimeoutMs",
+		"http.download",
+	);
+	const totalTimeoutMs = validateTimeoutOpt(
+		options.totalTimeoutMs,
+		"totalTimeoutMs",
+		"http.download",
+	);
+	const timeoutMs = validateTimeoutOpt(options.timeoutMs, "timeoutMs", "http.download");
+	const effectiveTimeoutMs =
+		options.noTimeout === true && timeoutMs === undefined ? HTTP_NO_TIMEOUT_MS : timeoutMs;
 	const effectiveDecompress = options.autoDecompress ?? options.decompress;
 	const proxyUrl = validateProxyUrl(options.proxyUrl, "http.download");
 
@@ -448,16 +735,25 @@ export async function downloadFile(options: HttpDownloadOptions): Promise<HttpDo
 		...serializedHeaders,
 		...(effectiveRedirect !== undefined ? { redirects: effectiveRedirect } : {}),
 		...(options.maxRedirects !== undefined ? { max_redirects: options.maxRedirects } : {}),
+		...(options.noCrossOriginBodyRedirect !== undefined
+			? { no_cross_origin_body_redirect: Boolean(options.noCrossOriginBodyRedirect) }
+			: {}),
+		...(crossOriginPolicy !== undefined
+			? { cross_origin_body_redirect_policy: crossOriginPolicy }
+			: {}),
 		...(options.maxBytes !== undefined ? { max_bytes: options.maxBytes } : {}),
 		...(options.contentTypes ? { content_types: options.contentTypes } : {}),
+		...(options.noTimeout !== undefined ? { no_timeout: Boolean(options.noTimeout) } : {}),
 		...(connectTimeoutMs !== undefined ? { connect_timeout_ms: connectTimeoutMs } : {}),
-		...(timeoutMs !== undefined ? { timeout_ms: timeoutMs } : {}),
+		...(idleTimeoutMs !== undefined ? { idle_timeout_ms: idleTimeoutMs } : {}),
+		...(totalTimeoutMs !== undefined ? { total_timeout_ms: totalTimeoutMs } : {}),
+		...(effectiveTimeoutMs !== undefined ? { timeout_ms: effectiveTimeoutMs } : {}),
 		...(effectiveDecompress !== undefined ? { auto_decompress: effectiveDecompress } : {}),
 		...(proxyUrl !== undefined ? { proxy_url: proxyUrl } : {}),
 	});
 	const raw = await invoke<unknown>("http.download", payload, {
 		signal: options.signal,
-		timeoutMs,
+		timeoutMs: resolveInvokeTimeoutMs(options.noTimeout, timeoutMs, totalTimeoutMs),
 		requestId: options.requestId,
 	});
 	const parsed = parseJsonObject<HttpDownloadResult>(raw, "http.download");

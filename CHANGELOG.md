@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes to `@vulpi-apps/*` packages are documented in this file.
+
+## [0.22.0] - 2026-12-22
+
+### Breaking Changes
+
+- **IPC-7 (`@vulpi-apps/api`)**: `ChannelOptions.stopOnError` now defaults to `false` (previously `true`) so an application listener exception no longer cancels native streaming work by default. Pass `{ stopOnError: true }` to opt back into immediate close and cancellation on listener errors.
+- **IPC-7 (`@vulpi-apps/api`)**: `Channel` now buffers payloads into its internal async queue only while an async iterator consumer (`for await`) is active, preventing unbounded memory retention on callback-only (`onData` / `onmessage`) streams.
+
+### Security
+
+- **SEC-8 (`@vulpi-apps/api`)**: `tryInvokeBinaryViaProtocol` and binary resource fetches now forward `X-Vulpi-Frame-Token` from `window.__vulpi_frame_token__` (or `bridge.frameToken`).
+- **SEC-12 (`@vulpi-apps/plugin-http`)**: Added `noCrossOriginBodyRedirect` and `crossOriginBodyRedirectPolicy` (`"allow" | "strip_body_to_get" | "refuse"`) on HTTP request, stream, and download options.
+
+### Fixed and Added
+
+- **IPC-4 (`@vulpi-apps/api`)**: `invokeBinary` now attempts the binary protocol path on dev origins when a frame token or binary-protocol flag is present (with safe fallback on transport failure), auto-decodes `application/octet-stream` and `__vulpi_bin_uri` / `binary_url` responses to `Uint8Array` unless `responseType: "json"` is set (while preserving plain JSON and `text/*` responses when `responseType` is omitted), and throws `VulpiError("unknown_command")` on HTTP `404` only when `X-Vulpi-Error-Code: unknown_command` or `{ "code": "unknown_command" }` is returned.
+- **IPC-5 (`@vulpi-apps/api`)**: `buildBinaryIpcHeaders` now escapes UTF-16 code units `>= 0x80` as `\uXXXX` in `X-Vulpi-Args` so non-ASCII metadata stays valid pure ASCII in HTTP headers.
+- **WEB-14 (`@vulpi-apps/api`)**: `convertFileSrc` now percent-encodes `\n` and `\r` instead of throwing, rejecting only NUL (`\0`) bytes.
+- **DESK-1 (`@vulpi-apps/plugin-idle`)**: Added `idle.start()` to initialize native idle monitoring early at startup.
+- **DESK-2 (`@vulpi-apps/plugin-notification`)**: Added `onNotificationClosed` (`notification.onClosed`) for `notification:closed` events and `NotificationResult.error` propagation.
+- **DESK-3 (`@vulpi-apps/plugin-opener`)**: Added optional `env`, `cwd`, `restoreHostEnv`, and `exact` launch/path options alongside `tel:` URI support.
+- **DESK-6 & DESK-10 (`@vulpi-apps/api`, `@vulpi-apps/window`)**: Added `unminimize()`, `minSize()`, and `WindowSize.frameKnown` normalization on `outerSize()`.
+- **DESK-11 & DESK-12 (`@vulpi-apps/plugin-menu`)**: Added batch `setAccelerators()`, `iconPng` / `iconPngB64` support on `AboutOptions`, and `emitEventOnly` / `customEvent` options on `PredefinedMenuItem.Undo` and `PredefinedMenuItem.Redo`.
+- **HTTP-5 & HTTP-6 (`@vulpi-apps/plugin-http`)**: Added `HTTP_NO_TIMEOUT_MS` (`-1`), `noTimeout`, `idleTimeoutMs`, `totalTimeoutMs`, structured `stage` / `url` / `os_error` / `status_code` fields on stream errors, and `parseHttpError()`.
+- **CONF-7 (`@vulpi-apps/plugin-sidecar`)**: Added `SidecarEndReason` (`"exited" | "timed_out" | "output_exceeded" | "cancelled" | "spawn_failed"`) on sidecar exit/error events and sync results.

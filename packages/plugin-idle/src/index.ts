@@ -1,5 +1,9 @@
 import { invoke, VulpiError } from "@vulpi-apps/api";
 
+export async function start(): Promise<void> {
+	await invoke<unknown>("idle.start");
+}
+
 export async function userIdleMs(): Promise<number | null> {
 	const raw = await invoke<unknown>("idle.user_idle_ms");
 	if (raw === null || raw === undefined || raw === "" || raw === "null") {
@@ -45,6 +49,7 @@ export async function userIdleMs(): Promise<number | null> {
 }
 
 export const idle = {
+	start,
 	userIdleMs,
 } as const;
 

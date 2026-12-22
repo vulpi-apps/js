@@ -4,6 +4,7 @@ import { setStatusBar, type StatusBarOptions } from "./mobile.js";
 export interface WindowSize {
 	width: number;
 	height: number;
+	frameKnown?: boolean;
 }
 
 export interface WindowPosition {
@@ -96,6 +97,7 @@ export interface WindowHandle {
 	maximize(): Promise<void>;
 	unmaximize(): Promise<void>;
 	minimize(): Promise<void>;
+	unminimize(): Promise<void>;
 	isMaximized(): Promise<boolean>;
 	/**
 	 * Returns whether the window is currently minimized.
@@ -111,6 +113,7 @@ export interface WindowHandle {
 	setFullscreen(fullscreen: boolean): Promise<void>;
 	innerSize(): Promise<WindowSize>;
 	outerSize(): Promise<WindowSize>;
+	minSize(): Promise<WindowSize>;
 	outerPosition(): Promise<WindowPosition>;
 	scaleFactor(): Promise<number>;
 	availableMonitors(): Promise<MonitorInfo[]>;
@@ -355,6 +358,9 @@ export function getCurrentWindow(labelOrOptions: string | WindowOptions = "main"
 		async minimize() {
 			await invoke("window.minimize", windowIdPayload(windowId));
 		},
+		async unminimize() {
+			await invoke("window.unminimize", windowIdPayload(windowId));
+		},
 		async isMaximized() {
 			const raw = await invoke<unknown>("window.is_maximized", windowIdPayload(windowId));
 			return parseBool(raw, "window.is_maximized");
@@ -383,7 +389,22 @@ export function getCurrentWindow(labelOrOptions: string | WindowOptions = "main"
 		},
 		async outerSize() {
 			const raw = await invoke<unknown>("window.outer_size", windowIdPayload(windowId));
-			return parseJson<WindowSize>(raw, "window.outer_size");
+			const parsed = parseJson<Partial<WindowSize> & { frame_known?: boolean }>(
+				raw,
+				"window.outer_size",
+			);
+			const width = typeof parsed.width === "number" ? parsed.width : Number(parsed.width ?? 0);
+			const height = typeof parsed.height === "number" ? parsed.height : Number(parsed.height ?? 0);
+			const fk = parsed.frameKnown ?? parsed.frame_known;
+			return fk !== undefined ? { width, height, frameKnown: Boolean(fk) } : { width, height };
+		},
+		async minSize() {
+			const raw = await invoke<unknown>("window.min_size", windowIdPayload(windowId));
+			const parsed = parseJson<Partial<WindowSize>>(raw, "window.min_size");
+			return {
+				width: typeof parsed.width === "number" ? parsed.width : Number(parsed.width ?? 0),
+				height: typeof parsed.height === "number" ? parsed.height : Number(parsed.height ?? 0),
+			};
 		},
 		async outerPosition() {
 			const raw = await invoke<unknown>("window.outer_position", windowIdPayload(windowId));

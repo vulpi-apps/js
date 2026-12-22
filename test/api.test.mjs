@@ -634,15 +634,16 @@ test("IPC-3: invokeBinary uses raw binary POST fetch under vulpi:// and falls ba
 	}
 });
 
-test("IPC-5 & IPC-6: Channel stops on throw by default, supports stopOnError=false, and decodes binary frames", async () => {
+test("IPC-5 & IPC-6 & IPC-7: Channel keeps stopOnError=false by default, buffers only for async consumers, supports stopOnError=true, and decodes binary frames", async () => {
 	const mock = createMockBridge();
 	const closeCalls = [];
 	mock.closeChannel = (id) => closeCalls.push(id);
 	const uninstall = mock.install();
 	try {
+		// Default stopOnError=false keeps channel open and surfaces listener error via onError
 		const seen = [];
-		let caughtErr = null;
-		const ch = createStreamChannel("thr-1", {
+		const softErrs = [];
+		const ch = createStreamChannel("thr-default", {
 			onData: (payload) => {
 				seen.push(payload);
 				if (seen.length === 2) {
@@ -650,37 +651,39 @@ test("IPC-5 & IPC-6: Channel stops on throw by default, supports stopOnError=fal
 				}
 			},
 			onError: (err) => {
-				caughtErr = err;
+				softErrs.push(err.message);
 			},
 		});
 
-		await mock.emit("channel:thr-1:data", {
+		await mock.emit("channel:thr-default:data", {
 			kind: "bytes",
 			seq: 1,
 			data_b64: "AQID",
 		});
-		await mock.emit("channel:thr-1:data", {
+		await mock.emit("channel:thr-default:data", {
 			kind: "bytes",
 			seq: 2,
 			data_b64: "BAUG",
 		});
-		await mock.emit("channel:thr-1:data", {
+		await mock.emit("channel:thr-default:data", {
 			kind: "bytes",
 			seq: 3,
 			data_b64: "BwgJ",
 		});
 
-		assert.equal(seen.length, 2);
+		assert.equal(seen.length, 3);
 		assert.ok(seen[0] instanceof Uint8Array);
 		assert.deepEqual(seen[0], new Uint8Array([1, 2, 3]));
 		assert.deepEqual(seen[1], new Uint8Array([4, 5, 6]));
-		assert.equal(ch.closed, true);
-		assert.match(caughtErr?.message ?? "", /listener exploded/);
-		assert.equal(mock.listenerCount("channel:thr-1:data"), 0);
-		assert.ok(closeCalls.includes("thr-1"));
-		assert.ok(mock.cancelledIds.includes("thr-1"));
+		assert.deepEqual(seen[2], new Uint8Array([7, 8, 9]));
+		assert.equal(ch.closed, false);
+		assert.deepEqual(softErrs, ["listener exploded"]);
+		assert.equal(ch.bufferedCount, 0, "callback-only channel must not retain payloads in #queue");
+		assert.equal(closeCalls.length, 0);
+		assert.equal(mock.cancelledIds.length, 0);
+		ch.close();
 
-		// Default non-stream Channel also stops on throw
+		// Default non-stream Channel also keeps open on throw and does not queue without async consumer
 		let plainCount = 0;
 		let plainErr = null;
 		const plainCh = new Channel("plain:ev");
@@ -689,38 +692,69 @@ test("IPC-5 & IPC-6: Channel stops on throw by default, supports stopOnError=fal
 		};
 		plainCh.onmessage = () => {
 			plainCount += 1;
-			throw new Error("plain throw");
+			if (plainCount === 1) {
+				throw new Error("plain throw");
+			}
 		};
 		await mock.emit("plain:ev", "first");
 		await mock.emit("plain:ev", "second");
-		assert.equal(plainCount, 1);
-		assert.equal(plainCh.closed, true);
+		assert.equal(plainCount, 2);
+		assert.equal(plainCh.closed, false);
+		assert.equal(plainCh.bufferedCount, 0);
 		assert.match(plainErr?.message ?? "", /plain throw/);
+		plainCh.close();
 
-		// stopOnError: false keeps channel open
-		const kept = [];
-		const softErrs = [];
-		const softCh = createStreamChannel("soft-1", {
-			stopOnError: false,
-			onData: (v) => {
-				if (v === "bad") throw new Error("soft error");
-				kept.push(v);
+		// Explicit stopOnError: true closes channel and cancels native work on throw
+		const strictSeen = [];
+		let caughtErr = null;
+		const strictCh = createStreamChannel("thr-strict", {
+			stopOnError: true,
+			onData: (payload) => {
+				strictSeen.push(payload);
+				if (strictSeen.length === 2) {
+					throw new Error("strict exploded");
+				}
 			},
-			onError: (e) => softErrs.push(e.message),
+			onError: (err) => {
+				caughtErr = err;
+			},
 		});
-		await mock.emit("channel:soft-1:data", "ok1");
-		await mock.emit("channel:soft-1:data", "bad");
-		await mock.emit("channel:soft-1:data", "ok2");
-		assert.equal(softCh.closed, false);
-		assert.deepEqual(kept, ["ok1", "ok2"]);
-		assert.deepEqual(softErrs, ["soft error"]);
-		softCh.close();
+
+		await mock.emit("channel:thr-strict:data", "a");
+		await mock.emit("channel:thr-strict:data", "b");
+		await mock.emit("channel:thr-strict:data", "c");
+		assert.deepEqual(strictSeen, ["a", "b"]);
+		assert.equal(strictCh.closed, true);
+		assert.match(caughtErr?.message ?? "", /strict exploded/);
+		assert.equal(mock.listenerCount("channel:thr-strict:data"), 0);
+		assert.ok(closeCalls.includes("thr-strict"));
+		assert.ok(mock.cancelledIds.includes("thr-strict"));
+
+		// Async consumer buffers only while iteration is active
+		const iterCh = createStreamChannel("iter-buf-1");
+		const consumed = [];
+		const iterPromise = (async () => {
+			for await (const item of iterCh) {
+				consumed.push(item);
+				if (item === "one") {
+					await new Promise((r) => setTimeout(r, 15));
+				}
+			}
+		})();
+		await mock.emit("channel:iter-buf-1:data", "one");
+		await mock.emit("channel:iter-buf-1:data", "two");
+		await mock.emit("channel:iter-buf-1:data", "three");
+		assert.equal(iterCh.bufferedCount, 2);
+		await mock.emit("channel:iter-buf-1:end", {});
+		await iterPromise;
+		assert.deepEqual(consumed, ["one", "two", "three"]);
+		assert.equal(iterCh.bufferedCount, 0);
 	} finally {
 		uninstall();
 	}
 });
 
-test("SCH-8: convertFileSrc preserves POSIX backslashes as %5C and converts Windows separators", () => {
+test("SCH-8 & WEB-14: convertFileSrc preserves POSIX backslashes, percent-encodes newlines, and rejects NUL", () => {
 	assert.equal(
 		convertFileSrc("/tmp/back\\slash.png"),
 		"asset://localhost/tmp/back%5Cslash.png",
@@ -737,4 +771,178 @@ test("SCH-8: convertFileSrc preserves POSIX backslashes as %5C and converts Wind
 		convertFileSrc("\\\\server\\share\\clip.mp4"),
 		"asset://localhost/server/share/clip.mp4",
 	);
+	assert.equal(
+		convertFileSrc("/tmp/line\nbreak\rfile.txt"),
+		"asset://localhost/tmp/line%0Abreak%0Dfile.txt",
+	);
+	assert.throws(
+		() => convertFileSrc("/tmp/bad\0file.txt"),
+		(e) => e instanceof VulpiError && e.code === "invalid_argument",
+	);
+});
+
+test("SEC-8, IPC-4, IPC-5: frame token header, ASCII-escaped X-Vulpi-Args, dev-origin fetch, auto-bytes decoding, and 404 unknown_command", async () => {
+	// IPC-5: non-ASCII characters in args are \uXXXX escaped to pure ASCII
+	const headers = buildBinaryIpcHeaders({
+		path: "日本語/ファイル🚀.bin",
+		nested: { note: "café" },
+	});
+	const rawArgsHeader = headers?.["X-Vulpi-Args"] ?? "";
+	assert.equal(/^[\x00-\x7f]*$/.test(rawArgsHeader), true, "X-Vulpi-Args must be pure ASCII");
+	assert.match(rawArgsHeader, /\\u65e5\\u672c\\u8a9e/);
+	assert.deepEqual(JSON.parse(rawArgsHeader), {
+		path: "日本語/ファイル🚀.bin",
+		nested: { note: "café" },
+	});
+
+	// Regression (IPC-5): caller-supplied X-Vulpi-Args / x-vulpi-args header must also
+	// be \uXXXX escaped so Fetch Headers never throws ByteString TypeError.
+	const rawExtraHeader = buildBinaryIpcHeaders(undefined, {
+		"X-Vulpi-Args": JSON.stringify({ file: "日本語😀.txt" }),
+	});
+	assert.equal(
+		/^[\x00-\x7f]*$/.test(rawExtraHeader?.["X-Vulpi-Args"] ?? ""),
+		true,
+		"caller-supplied X-Vulpi-Args header must be pure ASCII",
+	);
+	assert.doesNotThrow(() => new Headers(rawExtraHeader));
+
+	const lowerDedup = buildBinaryIpcHeaders(
+		{ file: "新.txt" },
+		{ "x-vulpi-args": '{"file":"旧"}', "X-Trace": "1" },
+	);
+	assert.deepEqual(Object.keys(lowerDedup ?? {}).sort(), ["X-Trace", "X-Vulpi-Args"]);
+	assert.deepEqual(JSON.parse(lowerDedup?.["X-Vulpi-Args"] ?? "{}"), { file: "新.txt" });
+	assert.doesNotThrow(() => new Headers(lowerDedup));
+
+	const mock = createMockBridge({
+		"dev.fallback": () => "dev-bridge-ok",
+	});
+	const uninstall = mock.install();
+	const prevLocation = globalThis.window?.location;
+	const prevToken = globalThis.window?.__vulpi_frame_token__;
+	const prevFetch = globalThis.fetch;
+
+	if (globalThis.window) {
+		globalThis.window.location = { protocol: "http:", host: "localhost:1420" };
+		globalThis.window.__vulpi_frame_token__ = "tok-secret-128";
+	}
+
+	const seenRequests = [];
+	globalThis.fetch = async (url, init) => {
+		const u = String(url);
+		seenRequests.push({ url: u, headers: init?.headers ?? {} });
+		if (u.endsWith("/__invoke/bin.octet")) {
+			return new Response(new Uint8Array([11, 22, 33]), {
+				status: 200,
+				headers: { "content-type": "application/octet-stream" },
+			});
+		}
+		if (u.endsWith("/__invoke/bin.pointer")) {
+			return new Response(
+				JSON.stringify({ __vulpi_bin_uri: "vulpi://ipc-bin/res-99" }),
+				{
+					status: 200,
+					headers: { "content-type": "application/json" },
+				},
+			);
+		}
+		if (u.endsWith("/__invoke/bin.pointer_alt")) {
+			return new Response(
+				JSON.stringify({ binary_url: "vulpi://ipc-bin/res-99" }),
+				{
+					status: 200,
+					headers: { "content-type": "application/json" },
+				},
+			);
+		}
+		if (u === "vulpi://ipc-bin/res-99") {
+			return new Response(new Uint8Array([77, 88, 99]), { status: 200 });
+		}
+		if (u.endsWith("/__invoke/plain.json")) {
+			return new Response('{"ok":true}', {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			});
+		}
+		if (u.endsWith("/__invoke/err.denied")) {
+			return new Response("capability denied", { status: 403 });
+		}
+		if (u.endsWith("/__invoke/err.unknown_hdr")) {
+			return new Response("unknown command", {
+				status: 404,
+				headers: { "x-vulpi-error-code": "unknown_command" },
+			});
+		}
+		if (u.endsWith("/__invoke/err.unknown_json")) {
+			return new Response(JSON.stringify({ code: "unknown_command", message: "no such cmd" }), {
+				status: 404,
+				headers: { "content-type": "application/json" },
+			});
+		}
+		if (u.endsWith("/__invoke/dev.fallback")) {
+			throw new TypeError("Failed to fetch vulpi:// on plain dev server");
+		}
+		return new Response("Not Found", { status: 404 });
+	};
+
+	try {
+		// Dev origin attempts binary protocol with X-Vulpi-Frame-Token and auto-decodes octet-stream
+		const octetRes = await invokeBinary("bin.octet", new Uint8Array([1, 2]));
+		assert.ok(octetRes instanceof Uint8Array);
+		assert.deepEqual(octetRes, new Uint8Array([11, 22, 33]));
+		assert.equal(seenRequests[0].headers["X-Vulpi-Frame-Token"], "tok-secret-128");
+
+		// responseType: "json" disables auto-decoding to Uint8Array
+		const jsonModeOctet = await invokeBinary("bin.octet", new Uint8Array([1, 2]), {
+			responseType: "json",
+		});
+		assert.equal(typeof jsonModeOctet, "string");
+
+		// __vulpi_bin_uri and binary_url pointers auto-decode to Uint8Array when responseType is omitted
+		const ptrRes = await invokeBinary("bin.pointer", new Uint8Array([1]));
+		assert.ok(ptrRes instanceof Uint8Array);
+		assert.deepEqual(ptrRes, new Uint8Array([77, 88, 99]));
+		const ptrFetchReq = seenRequests.find((r) => r.url === "vulpi://ipc-bin/res-99");
+		assert.equal(ptrFetchReq?.headers["X-Vulpi-Frame-Token"], "tok-secret-128");
+
+		const ptrAltRes = await invokeBinary("bin.pointer_alt", new Uint8Array([1]));
+		assert.deepEqual(ptrAltRes, new Uint8Array([77, 88, 99]));
+
+		// responseType: "json" keeps __vulpi_bin_uri JSON text untouched
+		const ptrJsonMode = await invokeBinary("bin.pointer", new Uint8Array([1]), {
+			responseType: "json",
+		});
+		assert.equal(typeof ptrJsonMode, "string");
+		assert.match(ptrJsonMode, /__vulpi_bin_uri/);
+
+		// Plain JSON without binary pointer stays string when responseType is omitted
+		assert.equal(await invokeBinary("plain.json", new Uint8Array([1])), '{"ok":true}');
+
+		// 403 capability_denied and explicit 404 unknown_command do NOT fall back
+		await assert.rejects(
+			invokeBinary("err.denied", new Uint8Array([1])),
+			(e) => e instanceof VulpiError && e.code === "capability_denied",
+		);
+		await assert.rejects(
+			invokeBinary("err.unknown_hdr", new Uint8Array([1])),
+			(e) => e instanceof VulpiError && e.code === "unknown_command",
+		);
+		await assert.rejects(
+			invokeBinary("err.unknown_json", new Uint8Array([1])),
+			(e) => e instanceof VulpiError && e.code === "unknown_command",
+		);
+
+		// Dev origin network error falls back cleanly to bridge.invokeBinary
+		assert.equal(await invokeBinary("dev.fallback", new Uint8Array([1])), "dev-bridge-ok");
+	} finally {
+		globalThis.fetch = prevFetch;
+		if (globalThis.window) {
+			if (prevLocation === undefined) delete globalThis.window.location;
+			else globalThis.window.location = prevLocation;
+			if (prevToken === undefined) delete globalThis.window.__vulpi_frame_token__;
+			else globalThis.window.__vulpi_frame_token__ = prevToken;
+		}
+		uninstall();
+	}
 });
