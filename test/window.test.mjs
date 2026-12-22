@@ -21,6 +21,7 @@ test("@vulpi-apps/window binds all 22 window_host commands and move/resize event
 		"window.maximize": () => "ok",
 		"window.unmaximize": () => "ok",
 		"window.minimize": () => "ok",
+		"window.unminimize": () => "ok",
 		"window.is_maximized": () => "false",
 		"window.is_minimized": () => "false",
 		"window.is_visible": () => "true",
@@ -28,6 +29,7 @@ test("@vulpi-apps/window binds all 22 window_host commands and move/resize event
 		"window.set_fullscreen": () => "ok",
 		"window.inner_size": () => JSON.stringify({ width: 1280, height: 800 }),
 		"window.outer_size": () => JSON.stringify({ width: 1300, height: 840 }),
+		"window.min_size": () => JSON.stringify({ width: 600, height: 400 }),
 		"window.outer_position": () => JSON.stringify({ x: 100, y: 50 }),
 		"window.scale_factor": () => "2",
 		"window.available_monitors": () =>
@@ -76,6 +78,7 @@ test("@vulpi-apps/window binds all 22 window_host commands and move/resize event
 		await win.maximize();
 		await win.unmaximize();
 		await win.minimize();
+		await win.unminimize();
 		assert.equal(await win.isMaximized(), false);
 		assert.equal(await win.isMinimized(), false);
 		assert.equal(await win.isVisible(), true);
@@ -83,6 +86,7 @@ test("@vulpi-apps/window binds all 22 window_host commands and move/resize event
 		await win.setFullscreen(false);
 		assert.deepEqual(await win.innerSize(), { width: 1280, height: 800 });
 		assert.deepEqual(await win.outerSize(), { width: 1300, height: 840 });
+		assert.deepEqual(await win.minSize(), { width: 600, height: 400 });
 		assert.deepEqual(await win.outerPosition(), { x: 100, y: 50 });
 		assert.equal(await win.scaleFactor(), 2);
 
@@ -135,5 +139,22 @@ test("@vulpi-apps/window binds all 22 window_host commands and move/resize event
 		);
 	} finally {
 		uninstall();
+	}
+
+	// DESK-10: outerSize exposes frameKnown when provided by backend
+	const fkMock = createMockBridge({
+		"window.outer_size": () =>
+			JSON.stringify({ width: 900, height: 700, frame_known: false }),
+	});
+	const uninstallFk = fkMock.install();
+	try {
+		const win = getCurrentWindow("main");
+		assert.deepEqual(await win.outerSize(), {
+			width: 900,
+			height: 700,
+			frameKnown: false,
+		});
+	} finally {
+		uninstallFk();
 	}
 });

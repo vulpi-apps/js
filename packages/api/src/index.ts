@@ -57,6 +57,8 @@ export interface VulpiBridgeLimits {
 /** Bridge injected by the native Vulpi webview host as `window.__vulpi__`. */
 export interface VulpiBridge {
 	limits?: VulpiBridgeLimits;
+	frameToken?: string;
+	supportsProtocolBinary?: boolean;
 	invoke(command: string, args?: unknown, options?: InvokeOptions): Promise<unknown>;
 	invokeBinary?(
 		command: string,
@@ -90,6 +92,7 @@ export type BridgeTransportKind = "webkit" | "android" | "custom" | "none";
 
 export interface VulpiGlobal {
 	__vulpi__?: VulpiBridge;
+	__vulpi_frame_token__?: string;
 	vulpiAndroid?: VulpiAndroidBridge;
 	webkit?: VulpiWebkitGlobal;
 }
@@ -97,6 +100,7 @@ export interface VulpiGlobal {
 type AnyGlobal = {
 	window?: VulpiGlobal;
 	__vulpi__?: VulpiBridge;
+	__vulpi_frame_token__?: string;
 	vulpiAndroid?: VulpiAndroidBridge;
 	webkit?: VulpiWebkitGlobal;
 };
@@ -213,6 +217,19 @@ function checkMaxPayloadBytes(bridge: VulpiBridge, command: string, payloadBytes
 	}
 }
 
+function resolveFrameToken(): string | undefined {
+	const g = globalThis as unknown as AnyGlobal;
+	const bridge = resolveBridge() as (VulpiBridge & { frameToken?: string }) | undefined;
+	const tok =
+		g.window?.__vulpi_frame_token__ ??
+		g.__vulpi_frame_token__ ??
+		bridge?.frameToken;
+	if (typeof tok === "string" && tok.length > 0) {
+		return tok;
+	}
+	return undefined;
+}
+
 function isIpcBinUrl(value: string): boolean {
 	return (
 		value.startsWith(IPC_BIN_PREFIX) ||
@@ -228,7 +245,10 @@ async function fetchBinaryResource(url: string): Promise<Uint8Array> {
 			`fetch is unavailable to resolve binary IPC URL "${url}"`,
 		);
 	}
-	const res = await fetchFn(url);
+	const frameToken = resolveFrameToken();
+	const res = frameToken
+		? await fetchFn(url, { headers: { "X-Vulpi-Frame-Token": frameToken } })
+		: await fetchFn(url);
 	if (!res.ok) {
 		throw new VulpiError(
 			"invalid_response",
@@ -238,23 +258,24 @@ async function fetchBinaryResource(url: string): Promise<Uint8Array> {
 	return new Uint8Array(await res.arrayBuffer());
 }
 
-function extractBinaryUri(obj: Record<string, unknown>): string | undefined {
+function extractBinaryUri(obj: Record<string, unknown>, includeGenericUrl: boolean): string | undefined {
 	if (typeof obj.__vulpi_bin_uri === "string") {
 		return obj.__vulpi_bin_uri;
 	}
 	if (typeof obj.binary_url === "string") {
 		return obj.binary_url;
 	}
-	if (typeof obj.url === "string") {
+	if (includeGenericUrl && typeof obj.url === "string") {
 		return obj.url;
 	}
 	return undefined;
 }
 
 async function normalizeBinaryResponse(raw: unknown, options?: InvokeOptions): Promise<unknown> {
-	if (options?.responseType !== "bytes") {
+	if (options?.responseType === "json") {
 		return raw;
 	}
+	const forceBytes = options?.responseType === "bytes";
 	if (raw instanceof Uint8Array) {
 		return raw;
 	}
@@ -273,18 +294,21 @@ async function normalizeBinaryResponse(raw: unknown, options?: InvokeOptions): P
 			try {
 				const parsed = JSON.parse(trimmed) as Record<string, unknown>;
 				if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-					const urlCandidate = extractBinaryUri(parsed);
+					const urlCandidate = extractBinaryUri(parsed, forceBytes);
 					if (urlCandidate && isIpcBinUrl(urlCandidate)) {
 						return await fetchBinaryResource(urlCandidate);
 					}
-					if (typeof parsed.data_b64 === "string") {
+					if (forceBytes && typeof parsed.data_b64 === "string") {
 						return decodeBase64(parsed.data_b64);
 					}
 				}
 			} catch (err) {
 				if (err instanceof VulpiError) throw err;
-				// Fall through to UTF-8 encoding if JSON parsing fails
+				// Fall through if JSON parsing fails
 			}
+		}
+		if (!forceBytes) {
+			return raw;
 		}
 		if (raw.length === 0) {
 			return new Uint8Array(0);
@@ -293,13 +317,16 @@ async function normalizeBinaryResponse(raw: unknown, options?: InvokeOptions): P
 	}
 	if (raw && typeof raw === "object" && !Array.isArray(raw)) {
 		const obj = raw as Record<string, unknown>;
-		const urlCandidate = extractBinaryUri(obj);
+		const urlCandidate = extractBinaryUri(obj, forceBytes);
 		if (urlCandidate && isIpcBinUrl(urlCandidate)) {
 			return await fetchBinaryResource(urlCandidate);
 		}
-		if (typeof obj.data_b64 === "string") {
+		if (forceBytes && typeof obj.data_b64 === "string") {
 			return decodeBase64(obj.data_b64);
 		}
+	}
+	if (!forceBytes) {
+		return raw;
 	}
 	throw new VulpiError("invalid_response", "invoke: expected binary response payload", {
 		cause: raw,
@@ -579,15 +606,35 @@ export function appendBinaryIpcQuery(
 	return `${url}${sep}args=${encodeURIComponent(JSON.stringify(args))}`;
 }
 
+function escapeAsciiJsonText(jsonText: string): string {
+	return jsonText.replace(/[\u0080-\uffff]/g, (ch) => {
+		return "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0");
+	});
+}
+
+function serializeAsciiJson(value: unknown): string {
+	return escapeAsciiJsonText(JSON.stringify(value));
+}
+
 export function buildBinaryIpcHeaders(
 	args?: Record<string, unknown>,
 	extraHeaders?: Record<string, string>,
 ): Record<string, string> | undefined {
 	if (!args && !extraHeaders) return undefined;
-	return {
-		...(extraHeaders ?? {}),
-		...(args ? { "X-Vulpi-Args": JSON.stringify(args) } : {}),
-	};
+	const out: Record<string, string> = {};
+	if (extraHeaders) {
+		for (const [key, value] of Object.entries(extraHeaders)) {
+			if (key.toLowerCase() === "x-vulpi-args") {
+				out["X-Vulpi-Args"] = escapeAsciiJsonText(String(value));
+			} else {
+				out[key] = value;
+			}
+		}
+	}
+	if (args) {
+		out["X-Vulpi-Args"] = serializeAsciiJson(args);
+	}
+	return out;
 }
 
 function isVulpiProtocolActive(): boolean {
@@ -597,6 +644,17 @@ function isVulpiProtocolActive(): boolean {
 	};
 	const proto = g.window?.location?.protocol ?? g.location?.protocol;
 	return proto === "vulpi:";
+}
+
+function shouldAttemptProtocolBinary(): boolean {
+	if (isVulpiProtocolActive()) {
+		return true;
+	}
+	if (resolveFrameToken() !== undefined) {
+		return true;
+	}
+	const bridge = resolveBridge() as (VulpiBridge & { supportsProtocolBinary?: boolean }) | undefined;
+	return Boolean(bridge?.supportsProtocolBinary);
 }
 
 function hasHeaderCaseInsensitive(headers: Record<string, string>, name: string): boolean {
@@ -615,7 +673,7 @@ async function tryInvokeBinaryViaProtocol(
 	mimeType: string,
 	options?: InvokeOptions,
 ): Promise<{ handled: true; value: unknown } | { handled: false }> {
-	if (!isVulpiProtocolActive()) {
+	if (!shouldAttemptProtocolBinary()) {
 		return { handled: false };
 	}
 	const fetchFn = (globalThis as unknown as { fetch?: typeof fetch }).fetch;
@@ -626,6 +684,10 @@ async function tryInvokeBinaryViaProtocol(
 	const headers: Record<string, string> = { ...(options?.headers ?? {}) };
 	if (!hasHeaderCaseInsensitive(headers, "content-type")) {
 		headers["Content-Type"] = mimeType;
+	}
+	const frameToken = resolveFrameToken();
+	if (frameToken && !hasHeaderCaseInsensitive(headers, "x-vulpi-frame-token")) {
+		headers["X-Vulpi-Frame-Token"] = frameToken;
 	}
 
 	const timeoutMs =
@@ -667,7 +729,40 @@ async function tryInvokeBinaryViaProtocol(
 			body: bytes as unknown as BodyInit,
 			...(controller ? { signal: controller.signal } : {}),
 		});
-		if (res.status === 404 || res.status === 405 || res.status === 501) {
+		if (res.status === 405 || res.status === 501) {
+			return { handled: false };
+		}
+		if (res.status === 404) {
+			const errCodeHeader =
+				res.headers?.get?.("x-vulpi-error-code")?.trim().toLowerCase() ?? "";
+			const errText = await res.text().catch(() => "");
+			let bodyCode = "";
+			let bodyMsg = "";
+			if (errText.trim().startsWith("{")) {
+				try {
+					const parsed = JSON.parse(errText) as {
+						code?: unknown;
+						error?: unknown;
+						message?: unknown;
+					};
+					if (typeof parsed.code === "string") {
+						bodyCode = parsed.code.trim().toLowerCase();
+					}
+					if (typeof parsed.message === "string") {
+						bodyMsg = parsed.message;
+					} else if (typeof parsed.error === "string") {
+						bodyMsg = parsed.error;
+					}
+				} catch {
+					// Ignore JSON parse failures on plain-text transport 404 responses
+				}
+			}
+			if (errCodeHeader === "unknown_command" || bodyCode === "unknown_command") {
+				throw new VulpiError(
+					"unknown_command",
+					bodyMsg || errText || `invokeBinary("${command}"): unknown command`,
+				);
+			}
 			return { handled: false };
 		}
 		if (!res.ok) {
@@ -681,15 +776,22 @@ async function tryInvokeBinaryViaProtocol(
 			}
 			throw new VulpiError("invalid_response", msg);
 		}
+		const contentType = res.headers?.get?.("content-type")?.toLowerCase() ?? "";
+		if (options?.responseType === "json") {
+			return { handled: true, value: await res.text() };
+		}
 		if (options?.responseType === "bytes") {
-			const contentType = res.headers?.get?.("content-type")?.toLowerCase() ?? "";
 			if (contentType.includes("application/json")) {
 				const rawText = await res.text();
 				return { handled: true, value: await normalizeBinaryResponse(rawText, options) };
 			}
 			return { handled: true, value: new Uint8Array(await res.arrayBuffer()) };
 		}
-		return { handled: true, value: await res.text() };
+		if (contentType.includes("application/octet-stream")) {
+			return { handled: true, value: new Uint8Array(await res.arrayBuffer()) };
+		}
+		const rawText = await res.text();
+		return { handled: true, value: await normalizeBinaryResponse(rawText, options) };
 	} catch (err) {
 		if (err instanceof VulpiError) {
 			throw err;
@@ -933,7 +1035,7 @@ export interface ChannelOptions<TPayload = unknown> {
 	windowSize?: number;
 	/** Automatically send credit acks after consuming frames. */
 	autoAck?: boolean;
-	/** Stop and close the channel immediately if a listener throws (default `true`). */
+	/** Stop and close the channel immediately if a listener throws (default `false`). */
 	stopOnError?: boolean;
 	/** Cancel stream and close channel when aborted. */
 	signal?: AbortSignal;
@@ -1109,7 +1211,7 @@ export class Channel<TPayload = unknown> {
 				: DEFAULT_CHANNEL_WINDOW;
 		this.#credits = this.windowSize;
 		this.#autoAck = options.autoAck ?? false;
-		this.#stopOnError = options.stopOnError ?? true;
+		this.#stopOnError = options.stopOnError ?? false;
 		if (options.onData) {
 			const cb = options.onData;
 			this.onmessage = (payload) => cb(payload);
@@ -1228,6 +1330,10 @@ export class Channel<TPayload = unknown> {
 		return this.#credits;
 	}
 
+	get bufferedCount(): number {
+		return this.#queue.length;
+	}
+
 	#handleListenerError(err: unknown): void {
 		const errObj = err instanceof Error ? err : new Error(String(err));
 		const hasErrorConsumer =
@@ -1261,7 +1367,7 @@ export class Channel<TPayload = unknown> {
 		const waiter = this.#waiters.shift();
 		if (waiter) {
 			waiter.resolve({ value: payload, done: false });
-		} else {
+		} else if (this.#hasAsyncConsumer) {
 			this.#queue.push(payload);
 		}
 	}
@@ -1545,8 +1651,8 @@ export function convertFileSrc(filePath: string, protocol = "asset"): string {
 	if (typeof filePath !== "string" || filePath.trim().length === 0) {
 		throw new VulpiError("invalid_argument", "convertFileSrc: filePath must be a non-empty string");
 	}
-	if (filePath.includes("\0") || filePath.includes("\n") || filePath.includes("\r")) {
-		throw new VulpiError("invalid_argument", "convertFileSrc: filePath contains invalid control characters");
+	if (filePath.includes("\0")) {
+		throw new VulpiError("invalid_argument", "convertFileSrc: filePath contains NUL byte");
 	}
 	const scheme = typeof protocol === "string" ? protocol.trim().toLowerCase() : "";
 	if (!/^[a-z][a-z0-9+.-]*$/.test(scheme) || FORBIDDEN_ASSET_PROTOCOLS.has(scheme)) {
@@ -1838,6 +1944,7 @@ export type WindowBoundsClient = typeof windowBounds;
 declare global {
 	interface Window {
 		__vulpi__?: VulpiBridge;
+		__vulpi_frame_token__?: string;
 		vulpiAndroid?: VulpiAndroidBridge;
 		webkit?: VulpiWebkitGlobal;
 	}

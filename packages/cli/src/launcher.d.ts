@@ -5,7 +5,16 @@ import path from "node:path";
 export const CLI_VERSION: string;
 
 export type VulpiMobileTarget = "android" | "ios" | "ios-sim";
-export type VulpiBuildTarget = "linux" | "macos" | "windows" | VulpiMobileTarget;
+export type VulpiBuildTarget =
+	| "linux"
+	| "macos"
+	| "windows"
+	| "linux-x86_64"
+	| "linux-arm64"
+	| "darwin-x86_64"
+	| "darwin-arm64"
+	| "windows-x86_64"
+	| VulpiMobileTarget;
 
 export type VulpiMobileBundleFormat = "apk" | "aab" | "ios-app" | "ipa";
 export type VulpiBundleFormat =

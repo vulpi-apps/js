@@ -26,6 +26,7 @@ import {
 	popupMenu,
 	PredefinedMenuItem,
 	setAccelerator,
+	setAccelerators,
 	setAsAppMenu,
 	setChecked,
 	setEnabled,
@@ -33,6 +34,7 @@ import {
 import {
 	notification,
 	onNotificationActivated,
+	onNotificationClosed,
 	showNotification,
 } from "@vulpi-apps/plugin-notification";
 import {
@@ -297,6 +299,28 @@ test("Track C-2 @vulpi-apps/plugin-sidecar supports streaming Channel, stdin, ca
 			() => runSidecar(""),
 			(e) => e instanceof VulpiError && e.code === "invalid_argument",
 		);
+
+		// CONF-7: typed end_reason in exit/error events and sync results
+		const endEvents = [];
+		const chEnd = createStreamChannel("sc-end-1", {
+			onData: (ev) => endEvents.push(ev),
+		});
+		await runSidecar("ffmpeg", { args: ["-i", "a.mp4"], channel: chEnd });
+		await mock.emit(
+			"channel:sc-end-1:data",
+			JSON.stringify({
+				kind: "exit",
+				run_id: "run-1",
+				command: "ffmpeg",
+				exit_code: -1,
+				signal: 9,
+				end_reason: "output_exceeded",
+				output_exceeded: true,
+			}),
+		);
+		await mock.emit("channel:sc-end-1:end", {});
+		assert.equal(endEvents[0].end_reason, "output_exceeded");
+		assert.equal(endEvents[0].output_exceeded, true);
 	} finally {
 		uninstall();
 	}
@@ -305,7 +329,9 @@ test("Track C-2 @vulpi-apps/plugin-sidecar supports streaming Channel, stdin, ca
 test("NAT-8, NAT-9, NAT-12, NAT-18, NAT-19: plugin-menu roles/about/popup/onMenuClosed and plugin-notification empty body", async () => {
 	let lastMenuPayload = null;
 	let lastPopupPayload = null;
+	let lastAccelsPayload = null;
 	let lastNotifPayload = null;
+	let notifFailMode = false;
 	const mock = createMockBridge({
 		"menu.set": (p) => {
 			lastMenuPayload = JSON.parse(String(p));
@@ -315,8 +341,15 @@ test("NAT-8, NAT-9, NAT-12, NAT-18, NAT-19: plugin-menu roles/about/popup/onMenu
 			lastPopupPayload = JSON.parse(String(p));
 			return "ok";
 		},
+		"menu.set_accelerators": (p) => {
+			lastAccelsPayload = JSON.parse(String(p));
+			return "ok";
+		},
 		"notification.show": (p) => {
 			lastNotifPayload = JSON.parse(String(p));
+			if (notifFailMode) {
+				return JSON.stringify({ id: "notif-fail", state: "failed", error: "dbus unavailable" });
+			}
 			return JSON.stringify({ id: "notif-empty", state: "submitted" });
 		},
 	});
@@ -326,7 +359,10 @@ test("NAT-8, NAT-9, NAT-12, NAT-18, NAT-19: plugin-menu roles/about/popup/onMenu
 			{
 				id: "edit",
 				label: "Edit",
-				children: [PredefinedMenuItem.Undo(), PredefinedMenuItem.Redo()],
+				children: [
+					PredefinedMenuItem.Undo({ emitEventOnly: true }),
+					PredefinedMenuItem.Redo({ customEvent: true }),
+				],
 			},
 			PredefinedMenuItem.WindowMenu("Window", [
 				PredefinedMenuItem.Minimize(),
@@ -338,6 +374,8 @@ test("NAT-8, NAT-9, NAT-12, NAT-18, NAT-19: plugin-menu roles/about/popup/onMenu
 					version: "0.20.0",
 					website: "https://vulpi.dev",
 					websiteLabel: "Vulpi Home",
+					iconPath: "icons/about.png",
+					iconPng: new Uint8Array([137, 80, 78, 71]),
 					iconRgba: {
 						data: new Uint8Array([255, 0, 0, 255]),
 						width: 1,
@@ -350,17 +388,35 @@ test("NAT-8, NAT-9, NAT-12, NAT-18, NAT-19: plugin-menu roles/about/popup/onMenu
 		]);
 		await m.setAsAppMenu();
 		assert.equal(lastMenuPayload.items[0].children[0].role, "undo");
+		assert.equal(lastMenuPayload.items[0].children[0].emit_event_only, true);
 		assert.equal(lastMenuPayload.items[0].children[1].role, "redo");
+		assert.equal(lastMenuPayload.items[0].children[1].emit_event_only, true);
 		assert.equal(lastMenuPayload.items[1].role, "window_menu");
 		assert.equal(lastMenuPayload.items[1].children[0].role, "minimize");
 		assert.equal(lastMenuPayload.items[1].children[1].role, "maximize");
 		assert.equal(lastMenuPayload.items[2].role, "help_menu");
 		assert.equal(lastMenuPayload.items[2].children[0].about_options.website_label, "Vulpi Home");
+		assert.equal(lastMenuPayload.items[2].children[0].about_options.icon_path, "icons/about.png");
+		assert.deepEqual(lastMenuPayload.items[2].children[0].about_options.icon_png, [137, 80, 78, 71]);
 		assert.deepEqual(lastMenuPayload.items[2].children[0].about_options.icon_rgba, [255, 0, 0, 255]);
 		assert.equal(lastMenuPayload.items[2].children[0].about_options.icon_width, 1);
 		assert.equal(lastMenuPayload.items[2].children[0].about_options.icon_height, 1);
 		assert.equal(lastMenuPayload.items[3].role, "window_menu");
 		assert.equal(lastMenuPayload.items[4].role, "help_menu");
+
+		// DESK-11: batch setAccelerators
+		await setAccelerators({ save: "CmdOrCtrl+S", close: "" });
+		assert.deepEqual(lastAccelsPayload, {
+			accelerators: { save: "CmdOrCtrl+S", close: "" },
+		});
+		await menu.setAccelerators([{ id: "find", accelerator: "CmdOrCtrl+F" }]);
+		assert.deepEqual(lastAccelsPayload, {
+			accelerators: { find: "CmdOrCtrl+F" },
+		});
+		await assert.rejects(
+			() => setAccelerators([{ id: "", accelerator: "A" }]),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
 
 		await popupMenu([{ id: "ctx-1", label: "Action" }], { x: 120, y: 240 });
 		assert.equal(lastPopupPayload.x, 120);
@@ -382,6 +438,21 @@ test("NAT-8, NAT-9, NAT-12, NAT-18, NAT-19: plugin-menu roles/about/popup/onMenu
 		const notifOmitted = await showNotification({ title: "Only Title" });
 		assert.equal(notifOmitted.id, "notif-empty");
 		assert.equal(lastNotifPayload.body, "");
+
+		// DESK-2: notification failure error propagation and closed event
+		notifFailMode = true;
+		const failedNotif = await showNotification({ title: "Fail" });
+		assert.equal(failedNotif.state, "failed");
+		assert.equal(failedNotif.error, "dbus unavailable");
+
+		const notifClosed = [];
+		const offNotifClosed = onNotificationClosed((ev) => notifClosed.push(ev));
+		await mock.emit(
+			"notification:closed",
+			JSON.stringify({ id: "notif-1", reason: "dismissed", code: 2 }),
+		);
+		assert.deepEqual(notifClosed, [{ id: "notif-1", reason: "dismissed", code: 2 }]);
+		offNotifClosed();
 
 		await assert.rejects(
 			showNotification({ title: "Bad", body: null }),

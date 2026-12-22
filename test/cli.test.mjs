@@ -574,7 +574,19 @@ test("resolveReleaseTag handles exact tags, latest, and auto fallback without ha
 
 test("@vulpi-apps/cli exports mobile targets/formats and synced mobile config schema", () => {
 	assert.deepEqual(VULPI_MOBILE_TARGETS, ["android", "ios", "ios-sim"]);
-	assert.deepEqual(VULPI_BUILD_TARGETS, ["linux", "macos", "windows", "android", "ios", "ios-sim"]);
+	assert.deepEqual(VULPI_BUILD_TARGETS, [
+		"linux",
+		"macos",
+		"windows",
+		"linux-x86_64",
+		"linux-arm64",
+		"darwin-x86_64",
+		"darwin-arm64",
+		"windows-x86_64",
+		"android",
+		"ios",
+		"ios-sim",
+	]);
 	assert.deepEqual(VULPI_MOBILE_BUNDLE_FORMATS, ["apk", "aab", "ios-app", "ipa"]);
 	for (const fmt of VULPI_MOBILE_BUNDLE_FORMATS) {
 		assert.ok(VULPI_BUNDLE_FORMATS.includes(fmt), `Missing format ${fmt}`);
@@ -591,7 +603,19 @@ test("@vulpi-apps/cli exports mobile targets/formats and synced mobile config sc
 	const configSchema = JSON.parse(fs.readFileSync(configSchemaPath, "utf8"));
 	assert.deepEqual(
 		configSchema.properties.build.properties.target.enum,
-		["linux", "macos", "windows", "android", "ios", "ios-sim"],
+		[
+			"linux",
+			"macos",
+			"windows",
+			"linux-x86_64",
+			"linux-arm64",
+			"darwin-x86_64",
+			"darwin-arm64",
+			"windows-x86_64",
+			"android",
+			"ios",
+			"ios-sim",
+		],
 	);
 	const bundleFormats = configSchema.$defs.bundleConfig.properties.formats.items.enum;
 	for (const fmt of ["apk", "aab", "ios-app", "ipa"]) {

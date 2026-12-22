@@ -8,7 +8,15 @@ import { createStreamChannel, VulpiError } from "@vulpi-apps/api";
 import { createAutomationSession, createWebDriverSession } from "@vulpi-apps/automation";
 import { connectivity } from "@vulpi-apps/plugin-connectivity";
 import { fs as pluginFs, readTextFile, writeTextFile } from "@vulpi-apps/plugin-fs";
-import { cancelHttpStream, downloadFile, http, normalizeHttpStreamEvent, streamHttp } from "@vulpi-apps/plugin-http";
+import {
+	cancelHttpStream,
+	downloadFile,
+	http,
+	HTTP_NO_TIMEOUT_MS,
+	normalizeHttpStreamEvent,
+	parseHttpError,
+	streamHttp,
+} from "@vulpi-apps/plugin-http";
 import { i18n } from "@vulpi-apps/plugin-i18n";
 import { idle, userIdleMs } from "@vulpi-apps/plugin-idle";
 import { localhost } from "@vulpi-apps/plugin-localhost";
@@ -411,6 +419,7 @@ test("Track E: plugin-http streaming/download, plugin-fs multi-root/tree/binary,
 		"opener.open_url": () => "ok",
 		"opener.open_path": () => "ok",
 		"opener.reveal_in_dir": () => "ok",
+		"idle.start": () => "ok",
 		"idle.user_idle_ms": () => "4200",
 	});
 	const uninstall = mock.install();
@@ -488,8 +497,16 @@ test("Track E: plugin-http streaming/download, plugin-fs multi-root/tree/binary,
 		assert.equal(await pluginFs.writeBytes("out.bin", new Uint8Array([1, 2]), { root: "Cache", binary: true }), "ok");
 
 		await openUrl("https://vulpi.dev");
+		await openUrl("tel:+15551234567");
 		await openPath("notes.txt", { root: "App" });
+		await openPath("/home/alice/notes.txt", {
+			exact: true,
+			cwd: "/home/alice",
+			env: { LANG: "C" },
+			restoreHostEnv: true,
+		});
 		await revealItemInDir("/home/alice/export.mp4");
+		await idle.start();
 		assert.equal(await userIdleMs(), 4200);
 	} finally {
 		uninstall();
@@ -776,6 +793,56 @@ test("HTTP-1, HTTP-3, HTTP-9, HTTP-11, HTTP-12: plugin-http exposes OPTIONS, tim
 		]);
 		assert.equal(events[0].finalUrl, "https://api.example.com/stream");
 		assert.equal(events[1].kind, "chunk");
+
+		// HTTP-5, HTTP-6, SEC-12: noTimeout, idleTimeoutMs, totalTimeoutMs, redirect policy, structured errors
+		await http.request({
+			method: "PUT",
+			url: "https://api.example.com/v1/upload",
+			body: "payload",
+			noTimeout: true,
+			idleTimeoutMs: 60000,
+			totalTimeoutMs: HTTP_NO_TIMEOUT_MS,
+			noCrossOriginBodyRedirect: true,
+			crossOriginBodyRedirectPolicy: "refuse",
+		});
+		assert.equal(lastReqPayload.no_timeout, true);
+		assert.equal(lastReqPayload.timeout_ms, -1);
+		assert.equal(lastReqPayload.idle_timeout_ms, 60000);
+		assert.equal(lastReqPayload.total_timeout_ms, -1);
+		assert.equal(lastReqPayload.no_cross_origin_body_redirect, true);
+		assert.equal(lastReqPayload.cross_origin_body_redirect_policy, "refuse");
+
+		const errEv = normalizeHttpStreamEvent({
+			kind: "error",
+			code: "redirect_denied",
+			stage: "redirect",
+			url: "https://other.example.com/target",
+			os_error: "cross-origin body redirect refused",
+			message: "[redirect] https://other.example.com/target: cross-origin body redirect refused",
+		});
+		assert.equal(errEv.kind, "error");
+		if (errEv.kind === "error") {
+			assert.equal(errEv.stage, "redirect");
+			assert.equal(errEv.url, "https://other.example.com/target");
+			assert.equal(errEv.os_error, "cross-origin body redirect refused");
+		}
+		const parsedErr = parseHttpError("[read] https://api.example.com/chat: connection reset");
+		assert.equal(parsedErr, null);
+		const parsedObjErr = parseHttpError(
+			new VulpiError("timeout", "[read] https://api.example.com/chat: idle timeout"),
+		);
+		assert.equal(parsedObjErr?.stage, "read");
+		assert.equal(parsedObjErr?.url, "https://api.example.com/chat");
+		assert.equal(parsedObjErr?.os_error, "idle timeout");
+
+		await assert.rejects(
+			() =>
+				http.request({
+					url: "https://api.example.com",
+					crossOriginBodyRedirectPolicy: "invalid",
+				}),
+			(e) => e instanceof VulpiError && e.code === "invalid_argument",
+		);
 	} finally {
 		uninstall();
 	}
