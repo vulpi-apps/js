@@ -327,6 +327,57 @@ function normalizeHttpErrorFields(obj: Record<string, unknown>): HttpErrorDetail
 	};
 }
 
+function isAsciiWhitespace(ch: number): boolean {
+	return ch === 0x20 || ch === 0x09 || ch === 0x0a || ch === 0x0d || ch === 0x0b || ch === 0x0c;
+}
+
+function isStageChar(ch: number): boolean {
+	return (ch >= 0x61 && ch <= 0x7a) || (ch >= 0x41 && ch <= 0x5a) || ch === 0x5f;
+}
+
+function parseBracketHttpError(
+	trimmed: string,
+): { stage: string; url: string; osError: string } | null {
+	if (!trimmed.startsWith("[")) {
+		return null;
+	}
+	const closeIdx = trimmed.indexOf("]", 1);
+	if (closeIdx <= 1) {
+		return null;
+	}
+	const stage = trimmed.slice(1, closeIdx);
+	for (let i = 0; i < stage.length; i += 1) {
+		if (!isStageChar(stage.charCodeAt(i))) {
+			return null;
+		}
+	}
+	let pos = closeIdx + 1;
+	const afterBracket = pos;
+	while (pos < trimmed.length && isAsciiWhitespace(trimmed.charCodeAt(pos))) {
+		pos += 1;
+	}
+	if (pos === afterBracket || pos >= trimmed.length) {
+		return null;
+	}
+	const urlStart = pos;
+	while (pos < trimmed.length && !isAsciiWhitespace(trimmed.charCodeAt(pos))) {
+		pos += 1;
+	}
+	const urlToken = trimmed.slice(urlStart, pos);
+	if (urlToken.length < 2 || !urlToken.endsWith(":")) {
+		return null;
+	}
+	const url = urlToken.slice(0, -1);
+	while (pos < trimmed.length && isAsciiWhitespace(trimmed.charCodeAt(pos))) {
+		pos += 1;
+	}
+	if (pos >= trimmed.length) {
+		return null;
+	}
+	const osError = trimmed.slice(pos);
+	return { stage, url, osError };
+}
+
 export function parseHttpError(err: unknown): HttpErrorDetails | null {
 	if (err && typeof err === "object") {
 		const rec = err as Record<string, unknown>;
@@ -356,13 +407,13 @@ export function parseHttpError(err: unknown): HttpErrorDetails | null {
 					// fall through
 				}
 			}
-			const bracketMatch = /^\[([a-z_]+)\]\s+(\S+):\s+(.+)$/i.exec(trimmed);
+			const bracketMatch = parseBracketHttpError(trimmed);
 			if (bracketMatch) {
 				return {
-					stage: bracketMatch[1],
-					url: bracketMatch[2],
-					os_error: bracketMatch[3],
-					osError: bracketMatch[3],
+					stage: bracketMatch.stage,
+					url: bracketMatch.url,
+					os_error: bracketMatch.osError,
+					osError: bracketMatch.osError,
 					message: trimmed,
 					...(typeof rec.code === "string" ? { code: rec.code } : {}),
 				};

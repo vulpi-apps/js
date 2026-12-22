@@ -834,6 +834,16 @@ test("HTTP-1, HTTP-3, HTTP-9, HTTP-11, HTTP-12: plugin-http exposes OPTIONS, tim
 		assert.equal(parsedObjErr?.stage, "read");
 		assert.equal(parsedObjErr?.url, "https://api.example.com/chat");
 		assert.equal(parsedObjErr?.os_error, "idle timeout");
+		const parsedPortErr = parseHttpError(
+			new VulpiError("invalid_response", "[connect] https://host:8443/path: connection refused"),
+		);
+		assert.equal(parsedPortErr?.stage, "connect");
+		assert.equal(parsedPortErr?.url, "https://host:8443/path");
+		assert.equal(parsedPortErr?.os_error, "connection refused");
+		assert.equal(
+			parseHttpError(new VulpiError("invalid_response", `[read] ${"a:".repeat(50000)}:`)),
+			null,
+		);
 
 		await assert.rejects(
 			() =>
