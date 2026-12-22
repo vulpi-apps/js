@@ -1,6 +1,7 @@
 import {
 	encodeBase64,
 	invoke,
+	parseOkResponse,
 	VulpiError,
 	type Channel,
 	type InvokeOptions,
@@ -599,7 +600,7 @@ export async function cancelHttpStream(streamId: string): Promise<boolean> {
 		throw new VulpiError("invalid_argument", "http.cancel: streamId must be a non-empty string");
 	}
 	const raw = await invoke<unknown>("http.cancel", JSON.stringify({ stream_id: streamId }));
-	return raw === true || raw === "true" || raw === "ok";
+	return parseOkResponse(raw);
 }
 
 export async function streamHttp(

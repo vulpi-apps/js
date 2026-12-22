@@ -2,6 +2,7 @@ import {
 	createStreamChannel,
 	encodeBase64,
 	invoke,
+	parseOkResponse,
 	VulpiError,
 	type Channel,
 	type InvokeOptions,
@@ -131,7 +132,7 @@ export async function cancelSidecar(runId: string): Promise<boolean> {
 		throw new VulpiError("invalid_argument", "sidecar.cancel: runId must be a non-empty string");
 	}
 	const raw = await invoke<unknown>("sidecar.cancel", JSON.stringify({ run_id: runId }));
-	return raw === true || raw === "true" || raw === "ok";
+	return parseOkResponse(raw);
 }
 
 export async function writeSidecarStdin(

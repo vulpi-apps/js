@@ -2,6 +2,16 @@
 
 All notable changes to `@vulpi-apps/*` packages are documented in this file.
 
+## [0.22.1] - 2026-12-22
+
+### Security
+
+- **SEC-6 (`@vulpi-apps/plugin-dialog`, `@vulpi-apps/plugin-fs`)**: Added `exact?: boolean` on `open()` / `save()` options, `openExact()` / `saveExact()` helpers, and `token` / `tokens` fields on `DialogResult` / `ExactDialogResult`. Added `{ token }` (`PickedTargetRef` / `PathOrToken`), `options.token`, `readTextFileByToken()`, and `writeTextFileByToken()` support in `@vulpi-apps/plugin-fs` (`readTextFile`, `writeTextFile`, `fsRead`, `fsWrite`, `fsReadBytes`, `fsWriteBytes`, `fsExportFile`) so exact picked-target tokens can be consumed without passing raw filesystem paths.
+
+### Fixed
+
+- **IPC-11 (`@vulpi-apps/api`, `@vulpi-apps/plugin-http`, `@vulpi-apps/plugin-sidecar`)**: Added `parseOkResponse()` and `decodeJsonResponse()` helpers and updated `cancel()`, `revokeAssetUrl()`, `revokeGrant()`, `cancelHttpStream()`, and `cancelSidecar()` to accept both uniform JSON (`{"ok":true}`) and legacy plain-text (`"ok"`, `"true"`) responses.
+
 ## [0.22.0] - 2026-12-22
 
 ### Breaking Changes

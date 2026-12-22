@@ -13,6 +13,7 @@ export interface OpenDialogOptions {
 	filters?: DialogFilter[];
 	grant?: boolean;
 	grantPersistent?: boolean;
+	exact?: boolean;
 	webviewId?: string;
 }
 
@@ -24,6 +25,7 @@ export interface SaveDialogOptions {
 	confirmOverwrite?: boolean;
 	grant?: boolean;
 	grantPersistent?: boolean;
+	exact?: boolean;
 	webviewId?: string;
 }
 
@@ -33,6 +35,13 @@ export interface DialogResult {
 	paths: string[];
 	grantedIds: string[];
 	granted_ids: string[];
+	token?: string;
+	tokens?: string[];
+}
+
+export interface ExactDialogResult extends DialogResult {
+	token: string;
+	tokens: string[];
 }
 
 export type MessageDialogKind = "info" | "warning" | "error" | "confirm";
@@ -57,6 +66,8 @@ interface WireDialogPayload {
 	path?: string;
 	paths?: string[];
 	granted_ids?: string[];
+	token?: string;
+	tokens?: string[];
 }
 
 function parseJson<T>(raw: unknown, caller: string): T {
@@ -76,12 +87,21 @@ function parseJson<T>(raw: unknown, caller: string): T {
 function normalizeDialogResult(raw: unknown, caller: string): DialogResult {
 	const parsed = parseJson<WireDialogPayload>(raw, caller);
 	const granted = Array.isArray(parsed.granted_ids) ? parsed.granted_ids.map(String) : [];
+	const tokens = Array.isArray(parsed.tokens) ? parsed.tokens.map(String) : undefined;
+	const token =
+		typeof parsed.token === "string" && parsed.token.length > 0
+			? parsed.token
+			: tokens && tokens.length > 0
+				? tokens[0]
+				: undefined;
 	return {
 		cancelled: Boolean(parsed.cancelled),
 		path: typeof parsed.path === "string" ? parsed.path : "",
 		paths: Array.isArray(parsed.paths) ? parsed.paths.map(String) : [],
 		grantedIds: granted,
 		granted_ids: granted,
+		...(token !== undefined ? { token } : {}),
+		...(tokens !== undefined ? { tokens } : {}),
 	};
 }
 
@@ -98,6 +118,7 @@ export async function open(options: OpenDialogOptions = {}): Promise<DialogResul
 			...(options.grantPersistent !== undefined
 				? { grant_persistent: Boolean(options.grantPersistent) }
 				: {}),
+			...(options.exact !== undefined ? { exact: Boolean(options.exact) } : {}),
 			...(options.webviewId ? { webview_id: options.webviewId } : {}),
 		}),
 	);
@@ -119,10 +140,35 @@ export async function save(options: SaveDialogOptions = {}): Promise<DialogResul
 			...(options.grantPersistent !== undefined
 				? { grant_persistent: Boolean(options.grantPersistent) }
 				: {}),
+			...(options.exact !== undefined ? { exact: Boolean(options.exact) } : {}),
 			...(options.webviewId ? { webview_id: options.webviewId } : {}),
 		}),
 	);
 	return normalizeDialogResult(raw, "dialog.save");
+}
+
+export async function openExact(
+	options: Omit<OpenDialogOptions, "exact"> = {},
+): Promise<ExactDialogResult> {
+	const res = await open({ ...options, exact: true });
+	const tokens = res.tokens ?? (res.token ? [res.token] : []);
+	return {
+		...res,
+		token: res.token ?? tokens[0] ?? "",
+		tokens,
+	};
+}
+
+export async function saveExact(
+	options: Omit<SaveDialogOptions, "exact"> = {},
+): Promise<ExactDialogResult> {
+	const res = await save({ ...options, exact: true });
+	const tokens = res.tokens ?? (res.token ? [res.token] : []);
+	return {
+		...res,
+		token: res.token ?? tokens[0] ?? "",
+		tokens,
+	};
 }
 
 export async function message(
@@ -183,6 +229,8 @@ export async function ask(
 export const dialog = {
 	open,
 	save,
+	openExact,
+	saveExact,
 	message,
 	confirm,
 	ask,

@@ -13,6 +13,7 @@ import {
 	createInvoker,
 	createStreamChannel,
 	decodeBinaryEnvelope,
+	decodeJsonResponse,
 	discoverCapabilities,
 	encodeBinaryEnvelope,
 	getBridgeTransport,
@@ -34,6 +35,7 @@ import {
 	onMobileResume,
 	onMobileStart,
 	onMobileStop,
+	parseOkResponse,
 	paths,
 	registerAssetUrl,
 	revokeAssetUrl,
@@ -779,6 +781,38 @@ test("SCH-8 & WEB-14: convertFileSrc preserves POSIX backslashes, percent-encode
 		() => convertFileSrc("/tmp/bad\0file.txt"),
 		(e) => e instanceof VulpiError && e.code === "invalid_argument",
 	);
+});
+
+test("IPC-11: parseOkResponse, decodeJsonResponse, and ack helpers handle both uniform JSON and legacy 'ok'", async () => {
+	assert.equal(parseOkResponse('{"ok":true}'), true);
+	assert.equal(parseOkResponse({ ok: true }), true);
+	assert.equal(parseOkResponse("ok"), true);
+	assert.equal(parseOkResponse("true"), true);
+	assert.equal(parseOkResponse(true), true);
+	assert.equal(parseOkResponse('{"ok":false}'), false);
+	assert.equal(parseOkResponse({ ok: false }), false);
+	assert.equal(parseOkResponse("false"), false);
+	assert.equal(parseOkResponse(false), false);
+
+	assert.deepEqual(decodeJsonResponse('{"ok":true}'), { ok: true });
+	assert.deepEqual(decodeJsonResponse("ok"), { ok: true });
+	assert.deepEqual(decodeJsonResponse({ ok: true, id: 1 }), { ok: true, id: 1 });
+	assert.equal(decodeJsonResponse("plain text"), "plain text");
+
+	const mock = createMockBridge({
+		"asset.revoke": () => '{"ok":true}',
+		"grant.revoke": () => '{"ok":true}',
+		"ipc.cancel": () => '{"ok":true}',
+	});
+	const uninstall = mock.install();
+	try {
+		assert.equal(await revokeAssetUrl("asset://localhost/tmp/a.png"), true);
+		assert.equal(await revokeGrant("g-1"), true);
+		mock.cancel = undefined;
+		assert.equal(await cancel("req-json-ok"), true);
+	} finally {
+		uninstall();
+	}
 });
 
 test("SEC-8, IPC-4, IPC-5: frame token header, ASCII-escaped X-Vulpi-Args, dev-origin fetch, auto-bytes decoding, and 404 unknown_command", async () => {
