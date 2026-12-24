@@ -44,6 +44,8 @@ export const AUTHORIZED_TRACK_C_ADAPTER_SLUGS = new Set([
 	"global-shortcut",
 	"autostart",
 	"window-state",
+	"clipboard",
+	"sql",
 ]);
 
 function toPurl(name, version) {

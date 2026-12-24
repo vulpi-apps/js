@@ -155,6 +155,9 @@ jobs:
             "vulpi-apps-plugin-autostart-${ver}.tgz"
             "vulpi-apps-plugin-window-state-${ver}.tgz"
             "vulpi-apps-plugin-positioner-${ver}.tgz"
+            "vulpi-apps-plugin-sql-${ver}.tgz"
+            "vulpi-apps-plugin-websocket-${ver}.tgz"
+            "vulpi-apps-plugin-clipboard-${ver}.tgz"
             "vulpi-apps-sdk-${ver}.tgz"
           )
           registry_base="https://registry.npmjs.org"

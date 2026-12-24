@@ -1,9 +1,9 @@
 import {
+	Channel,
 	encodeBase64,
 	invoke,
 	parseOkResponse,
 	VulpiError,
-	type Channel,
 	type InvokeOptions,
 } from "@vulpi-apps/api";
 
@@ -824,6 +824,143 @@ export async function downloadFile(options: HttpDownloadOptions): Promise<HttpDo
 	};
 }
 
+export interface HttpUploadProgressEvent {
+	kind: "progress" | "done";
+	sent?: number;
+	total?: number;
+	percent?: number;
+	status_code?: number;
+	bytes_sent?: number;
+	total_bytes?: number;
+}
+
+export interface HttpUploadOptions extends Omit<InvokeOptions, "headers"> {
+	url: string;
+	path?: string;
+	token?: string;
+	root?: string;
+	method?: HttpMethod;
+	headers?: HttpHeadersInput;
+	rawHeaders?: HttpHeaderTuple[];
+	contentType?: string;
+	multipart?: boolean;
+	fieldName?: string;
+	filename?: string;
+	formFields?: Record<string, string>;
+	chunkSize?: number;
+	maxBytes?: number;
+	noTimeout?: boolean;
+	connectTimeoutMs?: number;
+	idleTimeoutMs?: number;
+	totalTimeoutMs?: number;
+	timeoutMs?: number;
+	proxyUrl?: string;
+	streamId?: string;
+	onProgress?: (event: HttpUploadProgressEvent) => void;
+}
+
+export interface HttpUploadResult {
+	status_code: number;
+	headers: Record<string, string>;
+	body: string;
+	bytes_sent: number;
+	total_bytes: number;
+	final_url?: string;
+	finalUrl?: string;
+}
+
+export async function uploadFile(
+	options: HttpUploadOptions,
+	channel?: Channel<HttpUploadProgressEvent>,
+): Promise<HttpUploadResult> {
+	if (!options || typeof options !== "object") {
+		throw new VulpiError("invalid_argument", "http.upload: options must be an object");
+	}
+	const url = requireUrl(options.url, "http.upload");
+	if (
+		(typeof options.path !== "string" || options.path.length === 0) &&
+		(typeof options.token !== "string" || options.token.length === 0)
+	) {
+		throw new VulpiError("invalid_argument", "http.upload: path or token is required");
+	}
+	const serializedHeaders = serializeRequestHeaders(options.headers, options.rawHeaders);
+	const connectTimeoutMs = validateTimeoutOpt(
+		options.connectTimeoutMs,
+		"connectTimeoutMs",
+		"http.upload",
+	);
+	const idleTimeoutMs = validateTimeoutOpt(options.idleTimeoutMs, "idleTimeoutMs", "http.upload");
+	const totalTimeoutMs = validateTimeoutOpt(
+		options.totalTimeoutMs,
+		"totalTimeoutMs",
+		"http.upload",
+	);
+	const timeoutMs = validateTimeoutOpt(options.timeoutMs, "timeoutMs", "http.upload");
+	const proxyUrl = validateProxyUrl(options.proxyUrl, "http.upload");
+
+	const streamId = options.streamId && options.streamId.length > 0 ? options.streamId : nextStreamId();
+	const ownedChannel = !channel && typeof options.onProgress === "function"
+		? new Channel<HttpUploadProgressEvent>(`${streamId}-prog`, {
+				stream: true,
+				onData: (raw) => {
+					options.onProgress?.(parseJsonObject<HttpUploadProgressEvent>(raw, "http.upload.progress"));
+				},
+				onEnd: (raw) => {
+					if (raw !== undefined) {
+						options.onProgress?.(parseJsonObject<HttpUploadProgressEvent>(raw, "http.upload.progress"));
+					}
+				},
+			})
+		: undefined;
+	const activeChannel = channel ?? ownedChannel;
+	const onAbort = () => {
+		void cancelHttpStream(streamId).catch(() => false);
+	};
+	options.signal?.addEventListener("abort", onAbort, { once: true });
+
+	try {
+		const raw = await invoke<unknown>(
+			"http.upload",
+			JSON.stringify({
+				url,
+				...(options.root ? { root: options.root } : {}),
+				...(options.path ? { path: options.path } : {}),
+				...(options.token ? { token: options.token } : {}),
+				...(options.method ? { method: options.method } : {}),
+				...serializedHeaders,
+				...(options.contentType ? { content_type: options.contentType } : {}),
+				...(options.multipart !== undefined ? { multipart: Boolean(options.multipart) } : {}),
+				...(options.fieldName ? { field_name: options.fieldName } : {}),
+				...(options.filename ? { filename: options.filename } : {}),
+				...(options.formFields ? { form_fields: options.formFields } : {}),
+				...(options.chunkSize !== undefined ? { chunk_size: options.chunkSize } : {}),
+				...(options.maxBytes !== undefined ? { max_bytes: options.maxBytes } : {}),
+				...(connectTimeoutMs !== undefined ? { connect_timeout_ms: connectTimeoutMs } : {}),
+				...(idleTimeoutMs !== undefined ? { idle_timeout_ms: idleTimeoutMs } : {}),
+				...(totalTimeoutMs !== undefined ? { total_timeout_ms: totalTimeoutMs } : {}),
+				...(timeoutMs !== undefined ? { timeout_ms: timeoutMs } : {}),
+				...(proxyUrl !== undefined ? { proxy_url: proxyUrl } : {}),
+				stream_id: streamId,
+				...(activeChannel ? { channel_id: activeChannel.id } : {}),
+			}),
+			{
+				signal: options.signal,
+				timeoutMs: resolveInvokeTimeoutMs(options.noTimeout, timeoutMs, totalTimeoutMs),
+				requestId: options.requestId ?? streamId,
+			},
+		);
+		const parsed = parseJsonObject<HttpUploadResult>(raw, "http.upload");
+		const finalUrl = parsed.finalUrl ?? parsed.final_url;
+		return {
+			...parsed,
+			...(finalUrl !== undefined ? { final_url: finalUrl, finalUrl } : {}),
+		};
+	} finally {
+		options.signal?.removeEventListener("abort", onAbort);
+		ownedChannel?.close();
+	}
+}
+
 export const http = {
 	get: httpGet,
 	request: httpRequest,
@@ -831,6 +968,7 @@ export const http = {
 	stream: streamHttp,
 	cancel: cancelHttpStream,
 	download: downloadFile,
+	upload: uploadFile,
 } as const;
 
 export type HttpClient = typeof http;
