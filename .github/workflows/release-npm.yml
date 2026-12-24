@@ -158,6 +158,7 @@ jobs:
             "vulpi-apps-plugin-sql-${ver}.tgz"
             "vulpi-apps-plugin-websocket-${ver}.tgz"
             "vulpi-apps-plugin-clipboard-${ver}.tgz"
+            "vulpi-apps-plugin-nfc-${ver}.tgz"
             "vulpi-apps-sdk-${ver}.tgz"
           )
           registry_base="https://registry.npmjs.org"

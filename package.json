@@ -26,6 +26,7 @@
     "packages/plugin-localhost",
     "packages/plugin-log",
     "packages/plugin-menu",
+    "packages/plugin-nfc",
     "packages/plugin-notification",
     "packages/plugin-oauth",
     "packages/plugin-opener",

@@ -150,6 +150,10 @@
     "./clipboard": {
       "types": "./dist/clipboard.d.ts",
       "import": "./dist/clipboard.js"
+    },
+    "./nfc": {
+      "types": "./dist/nfc.d.ts",
+      "import": "./dist/nfc.js"
     }
   },
   "files": [
@@ -171,6 +175,7 @@
     "@vulpi-apps/plugin-idle": "0.24.0",
     "@vulpi-apps/plugin-log": "0.24.0",
     "@vulpi-apps/plugin-menu": "0.24.0",
+    "@vulpi-apps/plugin-nfc": "0.24.0",
     "@vulpi-apps/plugin-notification": "0.24.0",
     "@vulpi-apps/plugin-opener": "0.24.0",
     "@vulpi-apps/plugin-os": "0.24.0",
