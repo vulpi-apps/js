@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/cli-darwin-x64",
-  "version": "0.22.2",
+  "version": "0.22.3",
   "description": "Native Vulpi CLI binary wrapper for darwin-x64",
   "type": "module",
   "main": "./index.js",
