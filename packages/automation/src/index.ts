@@ -161,6 +161,14 @@ interface WebDriverResponse<T> {
 	value: T;
 }
 
+function stripTrailingSlashes(url: string): string {
+	let end = url.length;
+	while (end > 0 && url.charCodeAt(end - 1) === 47) {
+		end -= 1;
+	}
+	return end === url.length ? url : url.slice(0, end);
+}
+
 /**
  * Minimal W3C WebDriver HTTP client for live display/headless E2E runs across
  * Linux (`WebKitWebDriver`), Windows (`msedgedriver` in WebView2 mode), and
@@ -174,7 +182,7 @@ export class WebDriverAutomationDriver implements AutomationDriver {
 	#sessionId: string | null = null;
 
 	constructor(options: WebDriverOptions) {
-		this.#baseUrl = options.endpointUrl.replace(/\/+$/, "");
+		this.#baseUrl = stripTrailingSlashes(options.endpointUrl);
 		this.#fetch = options.fetchImpl ?? fetch;
 		this.#capabilities = options.capabilities ?? {};
 	}
@@ -611,7 +619,8 @@ export async function createWebDriverSession(
 		VULPI_WEBVIEW_AUTOMATION: "1",
 	};
 
-	let endpointUrl = options.endpointUrl?.replace(/\/+$/, "");
+	let endpointUrl =
+		options.endpointUrl !== undefined ? stripTrailingSlashes(options.endpointUrl) : undefined;
 	let child: ChildProcess | null = null;
 	let exitError: Error | null = null;
 

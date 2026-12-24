@@ -541,6 +541,7 @@ test("Track E: createWebDriverSession launches WebKitWebDriver with VULPI_WEBVIE
 		},
 	};
 	const session = await createWebDriverSession({
+		platform: "linux",
 		port: 4445,
 		appBinary: "/tmp/dez-app",
 		spawnImpl: (cmd, _args, opts) => {
