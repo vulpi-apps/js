@@ -34,7 +34,8 @@
     "@vulpi-apps/cli-linux-arm64-musl": "0.23.1",
     "@vulpi-apps/cli-darwin-x64": "0.23.1",
     "@vulpi-apps/cli-darwin-arm64": "0.23.1",
-    "@vulpi-apps/cli-win32-x64": "0.23.1"
+    "@vulpi-apps/cli-win32-x64": "0.23.1",
+    "@vulpi-apps/cli-win32-arm64": "0.23.1"
   },
   "license": "MIT",
   "repository": {

@@ -326,7 +326,7 @@ async function verifyManagerCleanEnv(manager, registryUrl, packed, tmpRoot, opti
 	const hostSlug = hostCliTargetSlug();
 	let optPkgDir = null;
 	let cliPkgVersion = "";
-	if (["linux-x64", "linux-arm64", "linux-x64-musl", "linux-arm64-musl", "darwin-x64", "darwin-arm64", "win32-x64"].includes(hostSlug)) {
+	if (["linux-x64", "linux-arm64", "linux-x64-musl", "linux-arm64-musl", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64"].includes(hostSlug)) {
 		const appRequire = createRequire(path.join(appDir, "package.json"));
 		const cliPkgJsonPath = appRequire.resolve("@vulpi-apps/cli/package.json");
 		cliPkgVersion = String(JSON.parse(fs.readFileSync(cliPkgJsonPath, "utf8")).version ?? "");

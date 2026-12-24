@@ -99,7 +99,7 @@ Mobile dev (`vulpi dev --target android|ios|ios-sim`) starts a local HTTP instal
 
 ## Prebuilt platform packages and security
 
-`@vulpi-apps/cli` maps host `process.platform`, `process.arch`, and Linux libc (`glibc` vs `musl`) to 7 optional packages:
+`@vulpi-apps/cli` maps host `process.platform`, `process.arch`, and Linux libc (`glibc` vs `musl`) to 8 optional packages:
 
 | Package | Platform | Architecture | Libc |
 | --- | --- | --- | --- |
@@ -110,6 +110,7 @@ Mobile dev (`vulpi dev --target android|ios|ios-sim`) starts a local HTTP instal
 | `@vulpi-apps/cli-darwin-x64` | `darwin` | `x64` | n/a |
 | `@vulpi-apps/cli-darwin-arm64` | `darwin` | `arm64` | n/a |
 | `@vulpi-apps/cli-win32-x64` | `win32` | `x64` | n/a |
+| `@vulpi-apps/cli-win32-arm64` | `win32` | `arm64` | n/a |
 
 - **Environment overrides.** Set `VULPI_CLI_BINARY` to point directly at a local native executable (`.cmd` and `.bat` wrappers are rejected on Windows), `VULPI_CACHE_DIR` for offline binary caching, or `VULPI_LIBC=glibc|musl` to override Linux libc detection.
 - **Bundled Draft 2020-12 JSON Schemas.** Import offline schemas directly from `@vulpi-apps/cli/schemas/vulpi.config.schema.json`, `capabilities.schema.json`, `updater.schema.json`, and `resource-manifest.schema.json`.
