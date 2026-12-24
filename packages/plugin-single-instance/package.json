@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/plugin-single-instance",
-  "version": "0.23.0",
+  "version": "0.23.1",
   "description": "Thin TypeScript IPC client for Vulpi single-instance status and forwarded second-launch events",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,7 +18,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@vulpi-apps/api": "0.23.0"
+    "@vulpi-apps/api": "0.23.1"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
