@@ -1939,6 +1939,41 @@ export interface ProcessInfo {
 	[key: string]: unknown;
 }
 
+export interface ProcessExitResult {
+	ok: boolean;
+	code: number;
+}
+
+export interface ProcessRelaunchOptions {
+	args?: string[];
+}
+
+export interface ProcessRelaunchResult {
+	ok: boolean;
+	executable: string;
+	args: string[];
+	argv: string[];
+}
+
+export interface CliArgMatch {
+	value: string | boolean | string[] | null;
+	occurrences: number;
+}
+
+export interface CliSubcommandMatch {
+	name: string;
+	matches: CliMatches;
+}
+
+export interface CliMatches {
+	args: Record<string, CliArgMatch>;
+	subcommand: CliSubcommandMatch | null;
+}
+
+export interface CliMatchesOptions {
+	args?: string[];
+}
+
 export async function getConfinementCapabilities(): Promise<ConfinementCapabilities> {
 	const raw = await invoke<unknown>("confinement.capabilities");
 	return parseJsonResponse<ConfinementCapabilities>(raw, "confinement.capabilities");
@@ -1955,6 +1990,55 @@ export async function getProcessInfo(): Promise<ProcessInfo> {
 	return parseJsonResponse<ProcessInfo>(raw, "process.info");
 }
 
+export async function exitProcess(code = 0): Promise<ProcessExitResult> {
+	if (typeof code !== "number" || !Number.isInteger(code)) {
+		throw new VulpiError("invalid_argument", "exitProcess: code must be an integer");
+	}
+	const raw = await invoke<unknown>("process.exit", JSON.stringify({ code }));
+	return parseJsonResponse<ProcessExitResult>(raw, "process.exit");
+}
+
+export async function relaunchProcess(
+	options?: ProcessRelaunchOptions,
+): Promise<ProcessRelaunchResult> {
+	const args = options?.args;
+	if (args !== undefined) {
+		if (!Array.isArray(args) || !args.every((item) => typeof item === "string")) {
+			throw new VulpiError("invalid_argument", "relaunchProcess: args must be a string array");
+		}
+	}
+	const payload = args !== undefined ? JSON.stringify({ args }) : "{}";
+	const raw = await invoke<unknown>("process.relaunch", payload);
+	return parseJsonResponse<ProcessRelaunchResult>(raw, "process.relaunch");
+}
+
+export const process = {
+	info: getProcessInfo,
+	exit: exitProcess,
+	relaunch: relaunchProcess,
+} as const;
+
+export type ProcessClient = typeof process;
+
+export async function getCliMatches(options?: CliMatchesOptions): Promise<CliMatches> {
+	const args = options?.args;
+	if (args !== undefined) {
+		if (!Array.isArray(args) || !args.every((item) => typeof item === "string")) {
+			throw new VulpiError("invalid_argument", "getCliMatches: args must be a string array");
+		}
+	}
+	const payload = args !== undefined ? JSON.stringify({ args }) : "";
+	const raw = await invoke<unknown>("cli.matches", payload);
+	return parseJsonResponse<CliMatches>(raw, "cli.matches");
+}
+
+export const cli = {
+	getMatches: getCliMatches,
+	matches: getCliMatches,
+} as const;
+
+export type CliClient = typeof cli;
+
 export const app = {
 	async info(): Promise<AppInfo> {
 		const raw = await invoke<unknown>("app.info");
@@ -1965,6 +2049,9 @@ export const app = {
 	rendererCapabilities: getRendererCapabilities,
 	confinementCapabilities: getConfinementCapabilities,
 	processInfo: getProcessInfo,
+	exit: exitProcess,
+	relaunch: relaunchProcess,
+	cliMatches: getCliMatches,
 	getCurrentWindow,
 } as const;
 
