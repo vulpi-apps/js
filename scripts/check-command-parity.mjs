@@ -50,19 +50,57 @@ export function loadCommandManifest(manifestPath = COMMANDS_MANIFEST_PATH) {
 	return parsed;
 }
 
+export function parseUpstreamManifest(raw) {
+	const builtin_commands = [];
+	const adapter_commands = [];
+	for (const line of raw.split(/\r?\n/)) {
+		const trimmed = line.trim();
+		if (!trimmed || trimmed.startsWith("#")) continue;
+		if (trimmed.startsWith("builtin:")) {
+			builtin_commands.push(trimmed.slice("builtin:".length).trim());
+		} else if (trimmed.startsWith("adapter:")) {
+			adapter_commands.push(trimmed.slice("adapter:".length).trim());
+		} else {
+			throw new Error(`Unexpected upstream manifest line: ${trimmed}`);
+		}
+	}
+	return { builtin_commands, adapter_commands };
+}
+
 export function checkCommandParity(options = {}) {
 	const manifestPath = options.manifestPath ?? COMMANDS_MANIFEST_PATH;
 	const packagesDir = options.packagesDir ?? path.join(root, "packages");
 	const manifest = loadCommandManifest(manifestPath);
 
 	if (options.vulpiDir) {
-		const upstreamPath = path.join(options.vulpiDir, "plugins", "adapters", "commands.json");
-		assert.ok(fs.existsSync(upstreamPath), `Missing upstream V command manifest: ${upstreamPath}`);
-		assert.equal(
-			fs.readFileSync(manifestPath, "utf8"),
-			fs.readFileSync(upstreamPath, "utf8"),
-			`packages/api/commands.json differs from ${upstreamPath}`,
+		const upstreamManifestPath = path.join(
+			options.vulpiDir,
+			"plugins",
+			"adapters",
+			"commands.manifest",
 		);
+		const upstreamJsonPath = path.join(options.vulpiDir, "plugins", "adapters", "commands.json");
+		if (fs.existsSync(upstreamManifestPath)) {
+			const upstream = parseUpstreamManifest(fs.readFileSync(upstreamManifestPath, "utf8"));
+			assert.deepEqual(
+				manifest.builtin_commands,
+				upstream.builtin_commands,
+				`packages/api/commands.json builtin_commands differ from ${upstreamManifestPath}`,
+			);
+			assert.deepEqual(
+				manifest.adapter_commands,
+				upstream.adapter_commands,
+				`packages/api/commands.json adapter_commands differ from ${upstreamManifestPath}`,
+			);
+		} else if (fs.existsSync(upstreamJsonPath)) {
+			assert.equal(
+				fs.readFileSync(manifestPath, "utf8"),
+				fs.readFileSync(upstreamJsonPath, "utf8"),
+				`packages/api/commands.json differs from ${upstreamJsonPath}`,
+			);
+		} else {
+			assert.fail(`Missing upstream V command manifest in ${options.vulpiDir}/plugins/adapters`);
+		}
 	}
 
 	const expectedSet = new Set([...manifest.adapter_commands, ...manifest.builtin_commands]);
@@ -97,7 +135,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
 		if (args[i] === "--vulpi") vulpiDir = args[++i];
 	}
 	const defaultSibling = path.resolve(root, "..", "vulpi");
-	if (!vulpiDir && fs.existsSync(path.join(defaultSibling, "plugins", "adapters", "commands.json"))) {
+	if (
+		!vulpiDir &&
+		(fs.existsSync(path.join(defaultSibling, "plugins", "adapters", "commands.manifest")) ||
+			fs.existsSync(path.join(defaultSibling, "plugins", "adapters", "commands.json")))
+	) {
 		vulpiDir = defaultSibling;
 	}
 	const result = checkCommandParity({ vulpiDir });
