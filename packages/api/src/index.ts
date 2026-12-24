@@ -1095,7 +1095,7 @@ export interface ChannelFrame<TPayload = unknown> {
 	credits?: number;
 }
 
-export interface ChannelOptions<TPayload = unknown> {
+export interface ChannelOptions<TPayload = unknown, TEnd = unknown> {
 	/** Enable `channel:<id>:{data,end,error}` stream protocol mode. */
 	stream?: boolean;
 	/** Initial backpressure credit window size (default 64). */
@@ -1107,7 +1107,7 @@ export interface ChannelOptions<TPayload = unknown> {
 	/** Cancel stream and close channel when aborted. */
 	signal?: AbortSignal;
 	onData?: (payload: TPayload, frame?: ChannelFrame<TPayload>) => void;
-	onEnd?: () => void;
+	onEnd?: (payload?: TEnd, frame?: ChannelFrame<TEnd>) => void;
 	onError?: (err: Error) => void;
 }
 
@@ -1207,6 +1207,12 @@ function unwrapChannelPayload<TPayload>(raw: unknown): {
 				frame: value as ChannelFrame<TPayload>,
 			};
 		}
+		if (obj.kind === "end") {
+			return {
+				payload: undefined as unknown as TPayload,
+				frame: value as ChannelFrame<TPayload>,
+			};
+		}
 	}
 	return { payload: value as TPayload };
 }
@@ -1231,9 +1237,9 @@ function surfaceUnhandledChannelError(err: Error): void {
  *   subscribes to `channel:<id>:{data,end,error}`, tracks credit window + `ack()`,
  *   supports `AbortSignal` cancellation (`ipc.cancel`), and async iteration.
  */
-export class Channel<TPayload = unknown> {
+export class Channel<TPayload = unknown, TEnd = unknown> {
 	onmessage: VulpiHandler<TPayload> | null = null;
-	onend: (() => void) | null = null;
+	onend: ((payload?: TEnd, frame?: ChannelFrame<TEnd>) => void) | null = null;
 	onerror: ((error: Error) => void) | null = null;
 
 	readonly event: string;
@@ -1253,12 +1259,16 @@ export class Channel<TPayload = unknown> {
 	#abortListener?: () => void;
 	#queue: TPayload[] = [];
 	#waiters: Array<{
-		resolve: (res: IteratorResult<TPayload>) => void;
+		resolve: (res: IteratorResult<TPayload, TEnd | undefined>) => void;
 		reject: (err: unknown) => void;
 	}> = [];
 	#terminalError: Error | null = null;
+	#endPayload: TEnd | undefined = undefined;
+	#resultPromise: Promise<TEnd | undefined> | null = null;
+	#resolveResult: ((value: TEnd | undefined) => void) | null = null;
+	#rejectResult: ((err: unknown) => void) | null = null;
 
-	constructor(eventOrId: string, options: ChannelOptions<TPayload> = {}) {
+	constructor(eventOrId: string, options: ChannelOptions<TPayload, TEnd> = {}) {
 		if (typeof eventOrId !== "string" || eventOrId.length === 0) {
 			throw new VulpiError("invalid_argument", "Channel: event must be a non-empty string");
 		}
@@ -1318,9 +1328,10 @@ export class Channel<TPayload = unknown> {
 				}),
 			);
 			this.#unsubscribes.push(
-				listen<unknown>(`channel:${this.id}:end`, () => {
+				listen<unknown>(`channel:${this.id}:end`, (raw) => {
 					if (this.#closed) return;
-					this.#finish(null);
+					const { payload, frame } = unwrapChannelPayload<TEnd | undefined>(raw);
+					this.#finish(null, payload, frame as ChannelFrame<TEnd> | undefined);
 				}),
 			);
 			this.#unsubscribes.push(
@@ -1401,6 +1412,27 @@ export class Channel<TPayload = unknown> {
 		return this.#queue.length;
 	}
 
+	/**
+	 * Resolves with the payload carried by the terminal `end` frame (or
+	 * `undefined` if the channel ended without a payload or was closed
+	 * manually), and rejects if the channel ends with an error or abort.
+	 */
+	get result(): Promise<TEnd | undefined> {
+		if (!this.#resultPromise) {
+			if (this.#closed) {
+				this.#resultPromise = this.#terminalError
+					? Promise.reject(this.#terminalError)
+					: Promise.resolve(this.#endPayload);
+			} else {
+				this.#resultPromise = new Promise<TEnd | undefined>((resolve, reject) => {
+					this.#resolveResult = resolve;
+					this.#rejectResult = reject;
+				});
+			}
+		}
+		return this.#resultPromise;
+	}
+
 	#handleListenerError(err: unknown): void {
 		const errObj = err instanceof Error ? err : new Error(String(err));
 		const hasErrorConsumer =
@@ -1439,22 +1471,29 @@ export class Channel<TPayload = unknown> {
 		}
 	}
 
-	#finish(err: Error | null): void {
+	#finish(err: Error | null, endPayload?: TEnd, endFrame?: ChannelFrame<TEnd>): void {
 		if (this.#closed) return;
 		this.#closed = true;
 		this.#terminalError = err;
 		this.#cleanupSubscriptions();
 		if (err) {
+			this.#rejectResult?.(err);
+			this.#resolveResult = null;
+			this.#rejectResult = null;
 			this.onerror?.(err);
 			while (this.#waiters.length > 0) {
 				const waiter = this.#waiters.shift()!;
 				waiter.reject(err);
 			}
 		} else {
-			this.onend?.();
+			this.#endPayload = endPayload;
+			this.#resolveResult?.(endPayload);
+			this.#resolveResult = null;
+			this.#rejectResult = null;
+			this.onend?.(endPayload, endFrame);
 			while (this.#waiters.length > 0) {
 				const waiter = this.#waiters.shift()!;
-				waiter.resolve({ value: undefined as unknown as TPayload, done: true });
+				waiter.resolve({ value: endPayload, done: true });
 			}
 		}
 	}
@@ -1497,13 +1536,16 @@ export class Channel<TPayload = unknown> {
 		if (this.#closed) return;
 		this.#closed = true;
 		this.#cleanupSubscriptions();
+		this.#resolveResult?.(undefined);
+		this.#resolveResult = null;
+		this.#rejectResult = null;
 		while (this.#waiters.length > 0) {
 			const waiter = this.#waiters.shift()!;
-			waiter.resolve({ value: undefined as unknown as TPayload, done: true });
+			waiter.resolve({ value: undefined, done: true });
 		}
 	}
 
-	async *[Symbol.asyncIterator](): AsyncGenerator<TPayload, void, undefined> {
+	async *[Symbol.asyncIterator](): AsyncGenerator<TPayload, TEnd | undefined, undefined> {
 		this.#hasAsyncConsumer = true;
 		try {
 			while (true) {
@@ -1515,12 +1557,14 @@ export class Channel<TPayload = unknown> {
 					throw this.#terminalError;
 				}
 				if (this.#closed) {
-					return;
+					return this.#endPayload;
 				}
-				const next = await new Promise<IteratorResult<TPayload>>((resolve, reject) => {
-					this.#waiters.push({ resolve, reject });
-				});
-				if (next.done) return;
+				const next = await new Promise<IteratorResult<TPayload, TEnd | undefined>>(
+					(resolve, reject) => {
+						this.#waiters.push({ resolve, reject });
+					},
+				);
+				if (next.done) return next.value;
 				yield next.value;
 			}
 		} finally {
@@ -1529,18 +1573,18 @@ export class Channel<TPayload = unknown> {
 	}
 }
 
-export function createChannel<TPayload = unknown>(
+export function createChannel<TPayload = unknown, TEnd = unknown>(
 	eventOrId: string,
-	options?: ChannelOptions<TPayload>,
-): Channel<TPayload> {
-	return new Channel<TPayload>(eventOrId, options);
+	options?: ChannelOptions<TPayload, TEnd>,
+): Channel<TPayload, TEnd> {
+	return new Channel<TPayload, TEnd>(eventOrId, options);
 }
 
-export function createStreamChannel<TPayload = unknown>(
+export function createStreamChannel<TPayload = unknown, TEnd = unknown>(
 	id: string,
-	options: Omit<ChannelOptions<TPayload>, "stream"> = {},
-): Channel<TPayload> {
-	return new Channel<TPayload>(id, { ...options, stream: true });
+	options: Omit<ChannelOptions<TPayload, TEnd>, "stream"> = {},
+): Channel<TPayload, TEnd> {
+	return new Channel<TPayload, TEnd>(id, { ...options, stream: true });
 }
 
 export * from "./window.js";

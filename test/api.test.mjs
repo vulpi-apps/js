@@ -980,3 +980,118 @@ test("SEC-8, IPC-4, IPC-5: frame token header, ASCII-escaped X-Vulpi-Args, dev-o
 		uninstall();
 	}
 });
+
+test("createStreamChannel preserves end-frame payload across onEnd, onend, result, and async iteration", async () => {
+	const mock = createMockBridge();
+	const uninstall = mock.install();
+	try {
+		// 1. onEnd option callback + frame + result promise (awaited after end)
+		let optPayload;
+		let optFrame;
+		const ch1 = createStreamChannel("end-opt-1", {
+			onEnd: (payload, frame) => {
+				optPayload = payload;
+				optFrame = frame;
+			},
+		});
+		const endFrame1 = {
+			channel_id: "end-opt-1",
+			event: "channel:end-opt-1:end",
+			kind: "end",
+			seq: 2,
+			payload: { total: 42, ok: true },
+		};
+		await mock.emit("channel:end-opt-1:end", endFrame1);
+		assert.deepEqual(optPayload, { total: 42, ok: true });
+		assert.deepEqual(optFrame, endFrame1);
+		assert.deepEqual(await ch1.result, { total: 42, ok: true });
+
+		// 2. ch.onend property callback with JSON-stringified frame + awaited result before end
+		let propPayload;
+		let propFrame;
+		const ch2 = createStreamChannel("end-prop-1");
+		ch2.onend = (payload, frame) => {
+			propPayload = payload;
+			propFrame = frame;
+		};
+		const pendingResult = ch2.result;
+		await mock.emit(
+			"channel:end-prop-1:end",
+			JSON.stringify({ seq: 3, kind: "end", data: { exitCode: 0 } }),
+		);
+		assert.deepEqual(propPayload, { exitCode: 0 });
+		assert.equal(propFrame?.kind, "end");
+		assert.deepEqual(await pendingResult, { exitCode: 0 });
+
+		// 3. Async iteration: iterator return value + result promise (with buffered items)
+		const ch3 = createStreamChannel("end-iter-1");
+		const it = ch3[Symbol.asyncIterator]();
+		const firstPromise = it.next();
+		await mock.emit("channel:end-iter-1:data", "a");
+		await mock.emit("channel:end-iter-1:data", "b");
+		await mock.emit("channel:end-iter-1:end", {
+			channel_id: "end-iter-1",
+			event: "channel:end-iter-1:end",
+			kind: "end",
+			seq: 3,
+			payload: { count: 2 },
+		});
+		assert.deepEqual(await firstPromise, { value: "a", done: false });
+		assert.deepEqual(await it.next(), { value: "b", done: false });
+		assert.deepEqual(await it.next(), { value: { count: 2 }, done: true });
+		assert.deepEqual(await ch3.result, { count: 2 });
+
+		// 4. Async iteration waiting on end (no queued items) + for-await with ch.result
+		const ch4 = createStreamChannel("end-iter-2");
+		const collected = [];
+		const consumer = (async () => {
+			for await (const item of ch4) {
+				collected.push(item);
+			}
+			return await ch4.result;
+		})();
+		await mock.emit("channel:end-iter-2:data", "only");
+		await mock.emit("channel:end-iter-2:end", "final-summary");
+		assert.equal(await consumer, "final-summary");
+		assert.deepEqual(collected, ["only"]);
+
+		// 5. End frames without payload still work and yield undefined
+		let emptyCalled = 0;
+		let emptyPayload = "sentinel";
+		const ch5 = createStreamChannel("end-empty-1", {
+			onEnd: (payload) => {
+				emptyCalled += 1;
+				emptyPayload = payload;
+			},
+		});
+		await mock.emit("channel:end-empty-1:end", {
+			channel_id: "end-empty-1",
+			event: "channel:end-empty-1:end",
+			kind: "end",
+			seq: 1,
+		});
+		assert.equal(emptyCalled, 1);
+		assert.equal(emptyPayload, undefined);
+		assert.equal(await ch5.result, undefined);
+
+		const ch6 = createStreamChannel("end-empty-2");
+		const it6 = ch6[Symbol.asyncIterator]();
+		const donePromise6 = it6.next();
+		await mock.emit("channel:end-empty-2:end", undefined);
+		assert.deepEqual(await donePromise6, { value: undefined, done: true });
+		assert.equal(await ch6.result, undefined);
+
+		// 6. Error rejects ch.result; manual close resolves ch.result to undefined
+		const ch7 = createStreamChannel("end-err-1");
+		const errResult = ch7.result;
+		await mock.emit("channel:end-err-1:error", { kind: "error", error: "boom" });
+		await assert.rejects(errResult, (e) => e instanceof VulpiError && e.code === "channel_error");
+
+		const ch8 = createStreamChannel("end-close-1");
+		const closeResult = ch8.result;
+		ch8.close();
+		assert.equal(await closeResult, undefined);
+	} finally {
+		uninstall();
+	}
+});
