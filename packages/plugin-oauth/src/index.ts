@@ -3,6 +3,9 @@ import { invoke, VulpiError, type InvokeOptions } from "@vulpi-apps/api";
 export interface OAuthPkceConfig {
 	authorizationEndpoint: string;
 	clientId: string;
+	tokenEndpoint?: string;
+	redirectUri?: string;
+	callbackPath?: string;
 	scopes?: string[];
 	redirectPort?: number;
 	state?: string;
@@ -10,9 +13,44 @@ export interface OAuthPkceConfig {
 
 export interface OAuthPkceSession {
 	authorization_url: string;
+	url?: string;
 	redirect_uri: string;
 	state: string;
 	code_verifier: string;
+	code_challenge?: string;
+	code_challenge_method?: string;
+}
+
+export interface OAuthProviderConfig {
+	client_id: string;
+	auth_endpoint: string;
+	token_endpoint: string;
+	redirect_uri: string;
+	scopes?: string[];
+}
+
+export interface OAuthAuthorizationRequest {
+	url: string;
+	state: string;
+	code_verifier: string;
+	code_challenge: string;
+	code_challenge_method: string;
+}
+
+export interface OAuthCallbackInput {
+	state: string;
+	code?: string;
+	error?: string;
+	error_description?: string;
+}
+
+export interface OAuthTokenExchangeRequest {
+	grant_type: string;
+	client_id: string;
+	code: string;
+	redirect_uri: string;
+	code_verifier: string;
+	token_endpoint: string;
 }
 
 export interface OAuthCallbackResult {
@@ -26,6 +64,7 @@ export interface OAuthTokenRequest {
 	code: string;
 	redirectUri: string;
 	codeVerifier: string;
+	state?: string;
 }
 
 export interface OAuthTokenResponse {
@@ -49,6 +88,27 @@ function parseObject<T>(raw: unknown, caller: string): T {
 		throw new VulpiError("invalid_response", `${caller}: expected JSON object`, { cause: raw });
 	}
 	return parsed as T;
+}
+
+export async function oauthStart(config: OAuthProviderConfig): Promise<OAuthAuthorizationRequest> {
+	if (!config?.client_id || !config?.auth_endpoint || !config?.token_endpoint || !config?.redirect_uri) {
+		throw new VulpiError(
+			"invalid_argument",
+			"oauth.start: client_id, auth_endpoint, token_endpoint, and redirect_uri are required",
+		);
+	}
+	const raw = await invoke<unknown>("oauth.start", JSON.stringify(config));
+	return parseObject<OAuthAuthorizationRequest>(raw, "oauth.start");
+}
+
+export async function oauthCallback(
+	input: OAuthCallbackInput,
+): Promise<OAuthTokenExchangeRequest> {
+	if (!input?.state) {
+		throw new VulpiError("invalid_argument", "oauth.callback: state is required");
+	}
+	const raw = await invoke<unknown>("oauth.callback", JSON.stringify(input));
+	return parseObject<OAuthTokenExchangeRequest>(raw, "oauth.callback");
 }
 
 export async function oauthStartPkce(config: OAuthPkceConfig): Promise<OAuthPkceSession> {
@@ -87,6 +147,8 @@ export async function oauthExchangeCode(
 }
 
 export const oauth = {
+	start: oauthStart,
+	callback: oauthCallback,
 	startPkce: oauthStartPkce,
 	awaitCallback: oauthAwaitCallback,
 	exchangeCode: oauthExchangeCode,

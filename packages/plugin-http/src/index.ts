@@ -595,6 +595,65 @@ export async function httpRequest(options: HttpRequestOptions): Promise<HttpResp
 	return normalizeHttpResponse(raw, "http.request");
 }
 
+export async function httpRequestV2(options: HttpRequestOptions): Promise<HttpResponse> {
+	if (!options || typeof options !== "object") {
+		throw new VulpiError("invalid_argument", "http.request_v2: options must be an object");
+	}
+	const url = requireUrl(options.url, "http.request_v2");
+	const serializedBody = serializeBody(options.body);
+	const serializedHeaders = serializeRequestHeaders(options.headers, options.rawHeaders);
+	const effectiveRedirect = options.redirect ?? options.redirects;
+	const crossOriginPolicy = validateCrossOriginRedirectPolicy(
+		options.crossOriginBodyRedirectPolicy,
+		"http.request_v2",
+	);
+	const connectTimeoutMs = validateTimeoutOpt(
+		options.connectTimeoutMs,
+		"connectTimeoutMs",
+		"http.request_v2",
+	);
+	const idleTimeoutMs = validateTimeoutOpt(options.idleTimeoutMs, "idleTimeoutMs", "http.request_v2");
+	const totalTimeoutMs = validateTimeoutOpt(
+		options.totalTimeoutMs,
+		"totalTimeoutMs",
+		"http.request_v2",
+	);
+	const timeoutMs = validateTimeoutOpt(options.timeoutMs, "timeoutMs", "http.request_v2");
+	const effectiveTimeoutMs =
+		options.noTimeout === true && timeoutMs === undefined ? HTTP_NO_TIMEOUT_MS : timeoutMs;
+	const effectiveDecompress = options.autoDecompress ?? options.decompress;
+	const proxyUrl = validateProxyUrl(options.proxyUrl, "http.request_v2");
+
+	const payload = JSON.stringify({
+		method: options.method ?? "GET",
+		url,
+		...serializedHeaders,
+		...(serializedBody !== undefined ? { body: serializedBody } : {}),
+		...(effectiveRedirect !== undefined ? { redirects: effectiveRedirect } : {}),
+		...(options.maxRedirects !== undefined ? { max_redirects: options.maxRedirects } : {}),
+		...(options.noCrossOriginBodyRedirect !== undefined
+			? { no_cross_origin_body_redirect: Boolean(options.noCrossOriginBodyRedirect) }
+			: {}),
+		...(crossOriginPolicy !== undefined
+			? { cross_origin_body_redirect_policy: crossOriginPolicy }
+			: {}),
+		...(options.noTimeout !== undefined ? { no_timeout: Boolean(options.noTimeout) } : {}),
+		...(connectTimeoutMs !== undefined ? { connect_timeout_ms: connectTimeoutMs } : {}),
+		...(idleTimeoutMs !== undefined ? { idle_timeout_ms: idleTimeoutMs } : {}),
+		...(totalTimeoutMs !== undefined ? { total_timeout_ms: totalTimeoutMs } : {}),
+		...(effectiveTimeoutMs !== undefined ? { timeout_ms: effectiveTimeoutMs } : {}),
+		...(options.maxBytes !== undefined ? { max_bytes: options.maxBytes } : {}),
+		...(effectiveDecompress !== undefined ? { auto_decompress: effectiveDecompress } : {}),
+		...(proxyUrl !== undefined ? { proxy_url: proxyUrl } : {}),
+	});
+	const raw = await invoke<unknown>("http.request_v2", payload, {
+		signal: options.signal,
+		timeoutMs: resolveInvokeTimeoutMs(options.noTimeout, timeoutMs, totalTimeoutMs),
+		...(options.requestId ? { requestId: options.requestId } : {}),
+	});
+	return normalizeHttpResponse(raw, "http.request_v2");
+}
+
 export async function cancelHttpStream(streamId: string): Promise<boolean> {
 	if (typeof streamId !== "string" || streamId.length === 0) {
 		throw new VulpiError("invalid_argument", "http.cancel: streamId must be a non-empty string");
@@ -768,6 +827,7 @@ export async function downloadFile(options: HttpDownloadOptions): Promise<HttpDo
 export const http = {
 	get: httpGet,
 	request: httpRequest,
+	requestV2: httpRequestV2,
 	stream: streamHttp,
 	cancel: cancelHttpStream,
 	download: downloadFile,

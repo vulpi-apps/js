@@ -177,9 +177,10 @@ test("streaming Channel handles channel:<id>:{data,end,error}, credit acks, Abor
 			payload: "chunk-2",
 		});
 		assert.deepEqual(received, ["chunk-1", "chunk-2"]);
-		// autoAck triggered at half window (2) -> replenished back to 4
+		// autoAck triggered at half window (2) -> replenished back to 4 via ipc.channel_ack
 		assert.equal(ch.availableCredits, 4);
-		assert.ok(mock.calls.some((c) => c.type === "emit" && c.event === "channel:stream-1:ack"));
+		assert.ok(mock.calls.some((c) => c.type === "invoke" && c.command === "ipc.channel_ack"));
+		assert.ok(mock.channelAcks.some((a) => a.channel_id === "stream-1" && a.credits === 2));
 
 		await mock.emit("channel:stream-1:end", {});
 		assert.equal(ended, true);

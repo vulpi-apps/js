@@ -5,6 +5,7 @@ import {
 	invoke,
 	invokeBinary,
 	IPC_BIN_PREFIX,
+	readResponseBytes,
 	VulpiError,
 } from "@vulpi-apps/api";
 
@@ -425,7 +426,7 @@ export async function fsReadBytes(
 				`fs.read_bytes: failed fetching binary payload (${resp.status})`,
 			);
 		}
-		return new Uint8Array(await resp.arrayBuffer());
+		return readResponseBytes(resp, "fs.read_bytes");
 	}
 
 	let parsed: unknown = raw;
@@ -461,7 +462,7 @@ export async function fsReadBytes(
 					`fs.read_bytes: failed fetching binary payload (${resp.status})`,
 				);
 			}
-			return new Uint8Array(await resp.arrayBuffer());
+			return readResponseBytes(resp, "fs.read_bytes");
 		}
 		if (typeof obj.data_b64 === "string") {
 			return decodeBase64(obj.data_b64);

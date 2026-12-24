@@ -38,9 +38,15 @@ export interface MockBridgeOptions {
 	allowSubframeOrigins?: readonly string[];
 }
 
+export interface MockChannelAck {
+	channel_id: string;
+	credits: number;
+}
+
 export interface MockBridge extends VulpiBridge {
 	readonly calls: MockCall[];
 	readonly cancelledIds: string[];
+	readonly channelAcks: MockChannelAck[];
 	setOrigin(origin: string): void;
 	emit(event: string, payload?: unknown): Promise<void>;
 	emitDeepLink(url: string): Promise<void>;
@@ -84,6 +90,7 @@ export function createMockBridge(
 ): MockBridge {
 	const calls: MockCall[] = [];
 	const cancelledIds: string[] = [];
+	const channelAcks: MockChannelAck[] = [];
 	const listeners = new Map<string, Set<VulpiHandler>>();
 	let currentOrigin = options.currentOrigin ?? options.expectedOrigin ?? "";
 
@@ -123,6 +130,7 @@ export function createMockBridge(
 	const mock: MockBridge = {
 		calls,
 		cancelledIds,
+		channelAcks,
 
 		setOrigin(origin: string) {
 			currentOrigin = origin;
@@ -145,6 +153,37 @@ export function createMockBridge(
 						: entry;
 				}
 				return true;
+			}
+			if (command === "ipc.channel_ack") {
+				let parsedAck: { channel_id?: string; id?: string; credits?: number } | null = null;
+				if (typeof args === "string") {
+					try {
+						parsedAck = JSON.parse(args) as { channel_id?: string; id?: string; credits?: number };
+					} catch {
+						parsedAck = null;
+					}
+				} else if (args && typeof args === "object") {
+					parsedAck = args as { channel_id?: string; id?: string; credits?: number };
+				}
+				const chId = parsedAck?.channel_id ?? parsedAck?.id ?? "";
+				const credits = typeof parsedAck?.credits === "number" ? parsedAck.credits : 0;
+				if (chId && credits > 0) {
+					channelAcks.push({ channel_id: chId, credits });
+				}
+				if (command in handlers) {
+					assertPolicy(command);
+					const entry = handlers[command];
+					return typeof entry === "function"
+						? await (entry as MockHandler)(args, invokeOpts)
+						: entry;
+				}
+				return JSON.stringify({
+					ok: true,
+					channel_id: chId,
+					credits,
+					available_credits: credits,
+					seq: channelAcks.length,
+				});
 			}
 			assertPolicy(command);
 			if (!(command in handlers)) {
@@ -273,6 +312,7 @@ export function createMockBridge(
 		clearCalls() {
 			calls.length = 0;
 			cancelledIds.length = 0;
+			channelAcks.length = 0;
 		},
 	};
 	return mock;
