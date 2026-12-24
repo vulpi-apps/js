@@ -2,6 +2,19 @@
 
 All notable changes to `@vulpi-apps/*` packages are documented in this file.
 
+## [0.22.3] - 2026-12-24
+
+### Fixed and Added
+
+- **Command parity, streaming channels, and binary reader (`#53`)**: Added bundled `packages/api/commands.json` manifest and `scripts/check-command-parity.mjs` contract gate, preserved final payload on `Channel` / `createStreamChannel` end frames, wired `channel_ack` / `channel_cancel` backpressure helpers, added streaming binary reader support, and aligned plugin clients (`@vulpi-apps/plugin-fs`, `@vulpi-apps/plugin-http`, `@vulpi-apps/plugin-i18n`, `@vulpi-apps/plugin-localhost`, `@vulpi-apps/plugin-oauth`, `@vulpi-apps/sdk`, `@vulpi-apps/test`) with `vulpi` `v0.22.3`.
+- **Schemas (`@vulpi-apps/cli`)**: Synced bundled Draft 2020-12 `vulpi.config.schema.json` with `vulpi` `v0.22.3`.
+
+## [0.22.2] - 2026-12-23
+
+### Changed
+
+- Aligned workspace package versions and staged CLI binaries with `vulpi` `v0.22.2` (`#51`).
+
 ## [0.22.1] - 2026-12-22
 
 ### Security
