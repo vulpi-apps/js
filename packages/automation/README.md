@@ -6,7 +6,7 @@
 
 <h1><code>@vulpi-apps/automation</code></h1>
 
-<p>Headless bridge and W3C WebDriver E2E test driver for <strong>Vulpi</strong> applications.</p>
+<p>Cross-platform headless bridge and W3C WebDriver E2E test driver for <strong>Vulpi</strong> applications.</p>
 
 <p>
   <a href="https://www.npmjs.com/package/@vulpi-apps/automation"><img src="https://img.shields.io/npm/v/@vulpi-apps/automation?style=flat-square&color=CB3837" alt="npm version" /></a>
@@ -19,7 +19,11 @@
 
 ---
 
-`@vulpi-apps/automation` drives Vulpi apps end-to-end either headlessly over a `VulpiBridge` (`createAutomationSession`) or against a real WebView via W3C WebDriver / `WebKitWebDriver` (`createWebDriverSession` with `VULPI_WEBVIEW_AUTOMATION=1`).
+`@vulpi-apps/automation` drives Vulpi apps end-to-end with one JS API across all three desktop platforms:
+
+- **Linux (`WebKitWebDriver`)**: launches `WebKitWebDriver` with `webkitgtk:browserOptions` and `VULPI_WEBVIEW_AUTOMATION=1`.
+- **Windows (`msedgedriver` in WebView2 mode)**: launches `msedgedriver` with `browserName: "webview2"` and `ms:edgeOptions`, verifying that `msedgedriver` and the installed Microsoft Edge WebView2 Runtime share the same major version and raising an actionable error on mismatch.
+- **macOS (`vulpi.automation` test bridge driver)**: because `WKWebView` has no native WebDriver, test builds compile a loopback W3C-WebDriver-compatible bridge driver (`VULPI_AUTOMATION_PORT`). Release builds (`-prod` without `-d vulpi_allow_automation`) strip all automation entry points completely.
 
 ## Install
 
@@ -27,20 +31,31 @@
 npm install --save-dev @vulpi-apps/automation
 ```
 
-## Quick Example
+## Quick Example (Same Test File Across Linux, Windows, and macOS)
 
 ```ts
 import { createWebDriverSession } from "@vulpi-apps/automation";
 
 const handle = await createWebDriverSession({
-  binaryPath: "./target/my-app",
+  appBinary: process.platform === "win32" ? "./target/my-app.exe" : "./target/my-app",
 });
 
 try {
-  const title = await handle.driver.getTitle();
+  const title = await handle.driver.title();
   console.log("Window title:", title);
 } finally {
-  await handle.close();
+  await handle.stop();
+}
+```
+
+## Checking Windows `msedgedriver` / WebView2 Compatibility
+
+```ts
+import { checkWebView2DriverCompatibility } from "@vulpi-apps/automation";
+
+const check = checkWebView2DriverCompatibility("134.0.3124.51", "134.0.3124.85");
+if (!check.compatible) {
+  throw new Error(check.message);
 }
 ```
 

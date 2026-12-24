@@ -2401,6 +2401,404 @@ export const windowBounds = {
 
 export type WindowBoundsClient = typeof windowBounds;
 
+export const IPC_BIN_STREAM_PREFIX = "vulpi://ipc-bin-stream/";
+
+export type BinaryStreamInput =
+	| Uint8Array
+	| ArrayBuffer
+	| ReadableStream<Uint8Array>
+	| AsyncIterable<Uint8Array>;
+
+export interface BinaryStreamInvokeOptions extends BinaryInvokeOptions {
+	/** Optional chunk size hint in bytes when reading or slicing streams. */
+	chunkSize?: number;
+	/** Optional custom fetch implementation (primarily for tests). */
+	fetchImpl?: typeof fetch;
+}
+
+export interface BinaryStreamResult {
+	readonly stream: ReadableStream<Uint8Array>;
+	readonly mimeType: string;
+	readonly headers: Record<string, string>;
+	readonly totalBytes: number | null;
+	cancel(reason?: unknown): Promise<void>;
+	bytes(): Promise<Uint8Array>;
+}
+
+/**
+ * Builds a `vulpi://ipc-bin-stream/<id>` URI for a streamed binary response.
+ */
+export function binaryStreamResourceUrl(id: string): string {
+	if (!id || id.includes("/") || id.includes("\\") || id.includes("..")) {
+		throw new VulpiError("invalid_argument", `binaryStreamResourceUrl: invalid id "${id}"`);
+	}
+	return `${IPC_BIN_STREAM_PREFIX}${id}`;
+}
+
+function isReadableStream(input: unknown): input is ReadableStream<Uint8Array> {
+	return Boolean(
+		input &&
+			typeof input === "object" &&
+			typeof (input as ReadableStream<Uint8Array>).getReader === "function",
+	);
+}
+
+function isAsyncIterable(input: unknown): input is AsyncIterable<Uint8Array> {
+	return Boolean(
+		input &&
+			typeof input === "object" &&
+			Symbol.asyncIterator in (input as Record<PropertyKey, unknown>) &&
+			typeof (input as AsyncIterable<Uint8Array>)[Symbol.asyncIterator] === "function",
+	);
+}
+
+function asyncIterableToReadableStream(
+	iterable: AsyncIterable<Uint8Array>,
+): ReadableStream<Uint8Array> {
+	const iterator = iterable[Symbol.asyncIterator]();
+	return new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			const step = await iterator.next();
+			if (step.done) {
+				controller.close();
+				return;
+			}
+			controller.enqueue(
+				step.value instanceof Uint8Array ? step.value : new Uint8Array(step.value),
+			);
+		},
+		async cancel() {
+			if (typeof iterator.return === "function") {
+				await iterator.return();
+			}
+		},
+	});
+}
+
+async function collectStreamToBytes(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+	const reader = stream.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (value && value.byteLength > 0) {
+				chunks.push(value);
+				total += value.byteLength;
+			}
+		}
+	} finally {
+		try {
+			reader.releaseLock();
+		} catch {
+			// Ignore lock release errors
+		}
+	}
+	const out = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		out.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return out;
+}
+
+function bytesToReadableStream(bytes: Uint8Array, chunkSize = 65536): ReadableStream<Uint8Array> {
+	const step = chunkSize > 0 ? chunkSize : 65536;
+	let offset = 0;
+	return new ReadableStream<Uint8Array>({
+		pull(controller) {
+			if (offset >= bytes.byteLength) {
+				controller.close();
+				return;
+			}
+			const end = Math.min(offset + step, bytes.byteLength);
+			controller.enqueue(bytes.subarray(offset, end));
+			offset = end;
+		},
+	});
+}
+
+function headersToRecord(headers: Headers | undefined): Record<string, string> {
+	const out: Record<string, string> = {};
+	if (!headers || typeof headers.forEach !== "function") {
+		return out;
+	}
+	headers.forEach((value, key) => {
+		out[key.toLowerCase()] = value;
+	});
+	return out;
+}
+
+function buildBinaryStreamResult(
+	stream: ReadableStream<Uint8Array>,
+	mimeType: string,
+	headers: Record<string, string>,
+	totalBytes: number | null,
+	abortController?: AbortController,
+): BinaryStreamResult {
+	let cancelled = false;
+	return {
+		stream,
+		mimeType,
+		headers,
+		totalBytes,
+		async cancel(reason?: unknown): Promise<void> {
+			if (cancelled) return;
+			cancelled = true;
+			abortController?.abort(reason);
+			try {
+				await stream.cancel(reason);
+			} catch {
+				// Stream may already be locked/closed
+			}
+		},
+		async bytes(): Promise<Uint8Array> {
+			return await collectStreamToBytes(stream);
+		},
+	};
+}
+
+/**
+ * Invokes a streaming binary IPC command without holding the full request or
+ * response payload in memory at once.
+ *
+ * When the `vulpi://ipc-bin` protocol transport (or a custom `fetchImpl`) is
+ * available, streams request bodies (`ReadableStream` / `AsyncIterable` / bytes)
+ * directly and exposes the response as a `ReadableStream<Uint8Array>`. Falls
+ * back to `invokeBinary` when only a legacy whole-buffer bridge is present.
+ */
+export async function invokeBinaryStream(
+	command: string,
+	body: BinaryStreamInput,
+	options?: BinaryStreamInvokeOptions,
+): Promise<BinaryStreamResult> {
+	if (typeof command !== "string" || command.length === 0) {
+		throw new VulpiError(
+			"invalid_argument",
+			"invokeBinaryStream: command must be a non-empty string",
+		);
+	}
+	const signal = options?.signal;
+	if (signal?.aborted) {
+		throw new VulpiError("aborted", `invokeBinaryStream("${command}"): request aborted`, {
+			cause: signal.reason,
+		});
+	}
+	const mimeType =
+		typeof options?.mimeType === "string" && options.mimeType.length > 0
+			? options.mimeType
+			: "application/octet-stream";
+	const fetchFn =
+		options?.fetchImpl ?? (globalThis as unknown as { fetch?: typeof fetch }).fetch;
+	const useProtocol = Boolean(options?.fetchImpl) || shouldAttemptProtocolBinary();
+
+	if (useProtocol && typeof fetchFn === "function") {
+		const headers = buildBinaryIpcHeaders(options?.args, options?.headers) ?? {};
+		if (!hasHeaderCaseInsensitive(headers, "content-type")) {
+			headers["Content-Type"] = mimeType;
+		}
+		const frameToken = resolveFrameToken();
+		if (frameToken && !hasHeaderCaseInsensitive(headers, "x-vulpi-frame-token")) {
+			headers["X-Vulpi-Frame-Token"] = frameToken;
+		}
+		headers["X-Vulpi-Stream"] = "1";
+
+		const controller = typeof AbortController === "function" ? new AbortController() : undefined;
+		let timedOut = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const onExternalAbort = () => controller?.abort(signal?.reason);
+		if (controller && signal) {
+			signal.addEventListener("abort", onExternalAbort, { once: true });
+		}
+		const timeoutMs =
+			typeof options?.timeoutMs === "number" && options.timeoutMs > 0
+				? options.timeoutMs
+				: undefined;
+		if (controller && timeoutMs !== undefined) {
+			timer = setTimeout(() => {
+				timedOut = true;
+				controller.abort();
+			}, timeoutMs);
+		}
+
+		let requestBody: BodyInit;
+		let needsDuplex = false;
+		if (isReadableStream(body)) {
+			requestBody = body as unknown as BodyInit;
+			needsDuplex = true;
+		} else if (isAsyncIterable(body)) {
+			requestBody = asyncIterableToReadableStream(body) as unknown as BodyInit;
+			needsDuplex = true;
+		} else {
+			requestBody = toUint8Array(body) as unknown as BodyInit;
+		}
+
+		const url = `${IPC_BIN_PREFIX}__invoke/${encodeURIComponent(command)}`;
+		try {
+			const init: RequestInit & { duplex?: "half" } = {
+				method: "POST",
+				headers,
+				body: requestBody,
+				...(controller ? { signal: controller.signal } : {}),
+				...(needsDuplex ? { duplex: "half" } : {}),
+			};
+			const res = await fetchFn(url, init);
+			if (!res.ok) {
+				const errText = await res.text().catch(() => "");
+				const msg = errText || `invokeBinaryStream("${command}"): HTTP ${res.status}`;
+				if (res.status === 413) {
+					throw new VulpiError("payload_too_large", msg);
+				}
+				if (res.status === 403) {
+					throw new VulpiError("capability_denied", msg);
+				}
+				if (res.status === 404) {
+					throw new VulpiError("unknown_command", msg);
+				}
+				throw new VulpiError("invalid_response", msg);
+			}
+			const respHeaders = headersToRecord(res.headers);
+			const respMime = respHeaders["content-type"] || "application/octet-stream";
+			const clRaw = respHeaders["content-length"];
+			const parsedLen = clRaw !== undefined && /^\d+$/.test(clRaw) ? Number(clRaw) : null;
+			const respStream =
+				res.body ??
+				bytesToReadableStream(
+					new Uint8Array(await res.arrayBuffer()),
+					options?.chunkSize,
+				);
+			if (timer !== undefined) {
+				clearTimeout(timer);
+				timer = undefined;
+			}
+			return buildBinaryStreamResult(respStream, respMime, respHeaders, parsedLen, controller);
+		} catch (err) {
+			if (timer !== undefined) {
+				clearTimeout(timer);
+			}
+			if (signal) {
+				signal.removeEventListener("abort", onExternalAbort);
+			}
+			if (err instanceof VulpiError) {
+				throw err;
+			}
+			if (timedOut) {
+				throw new VulpiError(
+					"timeout",
+					`invokeBinaryStream("${command}"): timed out after ${timeoutMs}ms`,
+				);
+			}
+			if (signal?.aborted) {
+				throw new VulpiError("aborted", `invokeBinaryStream("${command}"): request aborted`, {
+					cause: signal.reason,
+				});
+			}
+			throw new VulpiError("invalid_response", `invokeBinaryStream("${command}"): ${String(err)}`, {
+				cause: err,
+			});
+		}
+	}
+
+	// Fallback for bridges without streaming protocol transport.
+	let fallbackBytes: Uint8Array;
+	if (isReadableStream(body)) {
+		fallbackBytes = await collectStreamToBytes(body);
+	} else if (isAsyncIterable(body)) {
+		fallbackBytes = await collectStreamToBytes(asyncIterableToReadableStream(body));
+	} else {
+		fallbackBytes = toUint8Array(body);
+	}
+	const outBytes = await invokeBinary<Uint8Array>(command, fallbackBytes, {
+		...options,
+		mimeType,
+		responseType: "bytes",
+	});
+	return buildBinaryStreamResult(
+		bytesToReadableStream(outBytes, options?.chunkSize),
+		"application/octet-stream",
+		{ "content-length": String(outBytes.byteLength) },
+		outBytes.byteLength,
+	);
+}
+
+/**
+ * Opens a raw binary `ReadableStream<Uint8Array>` for a channel or binary
+ * stream resource (`vulpi://ipc-bin-stream/<id>` or `vulpi://ipc-bin/<id>`)
+ * without Base64 encoding or evaluated script injection.
+ */
+export async function openBinaryChannelStream(
+	channelIdOrUrl: string,
+	options?: {
+		signal?: AbortSignal;
+		headers?: Record<string, string>;
+		fetchImpl?: typeof fetch;
+		chunkSize?: number;
+	},
+): Promise<BinaryStreamResult> {
+	if (typeof channelIdOrUrl !== "string" || channelIdOrUrl.trim().length === 0) {
+		throw new VulpiError(
+			"invalid_argument",
+			"openBinaryChannelStream: channelIdOrUrl must be a non-empty string",
+		);
+	}
+	const signal = options?.signal;
+	if (signal?.aborted) {
+		throw new VulpiError("aborted", "openBinaryChannelStream: request aborted", {
+			cause: signal.reason,
+		});
+	}
+	const url =
+		channelIdOrUrl.startsWith(IPC_BIN_STREAM_PREFIX) ||
+		channelIdOrUrl.startsWith(IPC_BIN_PREFIX) ||
+		channelIdOrUrl.startsWith("http://") ||
+		channelIdOrUrl.startsWith("https://")
+			? channelIdOrUrl
+			: binaryStreamResourceUrl(channelIdOrUrl);
+
+	const fetchFn =
+		options?.fetchImpl ?? (globalThis as unknown as { fetch?: typeof fetch }).fetch;
+	if (typeof fetchFn !== "function") {
+		throw new VulpiError(
+			"bridge_unavailable",
+			`openBinaryChannelStream: fetch is unavailable to stream "${url}"`,
+		);
+	}
+	const headers: Record<string, string> = { ...(options?.headers ?? {}) };
+	const frameToken = resolveFrameToken();
+	if (frameToken && !hasHeaderCaseInsensitive(headers, "x-vulpi-frame-token")) {
+		headers["X-Vulpi-Frame-Token"] = frameToken;
+	}
+	const controller = typeof AbortController === "function" ? new AbortController() : undefined;
+	const onAbort = () => controller?.abort(signal?.reason);
+	if (controller && signal) {
+		signal.addEventListener("abort", onAbort, { once: true });
+	}
+	const res = await fetchFn(url, {
+		method: "GET",
+		headers,
+		...(controller ? { signal: controller.signal } : {}),
+	});
+	if (!res.ok) {
+		if (signal) {
+			signal.removeEventListener("abort", onAbort);
+		}
+		throw new VulpiError(
+			"invalid_response",
+			`openBinaryChannelStream("${url}"): HTTP ${res.status}`,
+		);
+	}
+	const respHeaders = headersToRecord(res.headers);
+	const respMime = respHeaders["content-type"] || "application/octet-stream";
+	const clRaw = respHeaders["content-length"];
+	const parsedLen = clRaw !== undefined && /^\d+$/.test(clRaw) ? Number(clRaw) : null;
+	const stream =
+		res.body ??
+		bytesToReadableStream(new Uint8Array(await res.arrayBuffer()), options?.chunkSize);
+	return buildBinaryStreamResult(stream, respMime, respHeaders, parsedLen, controller);
+}
+
 declare global {
 	interface Window {
 		__vulpi__?: VulpiBridge;
