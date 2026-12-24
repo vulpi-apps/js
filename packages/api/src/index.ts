@@ -2799,6 +2799,51 @@ export async function openBinaryChannelStream(
 	return buildBinaryStreamResult(stream, respMime, respHeaders, parsedLen, controller);
 }
 
+export {
+	addWebviewInitScript,
+	ChildWebview,
+	clearWebviewBrowsingData,
+	closeChildWebview,
+	createChildWebview,
+	deleteWebviewCookie,
+	focusChildWebview,
+	getWebviewCookies,
+	getWebviewCookiesForUrl,
+	getWebviewZoom,
+	listChildWebviews,
+	navigateChildWebview,
+	onDownloadFinished,
+	onDownloadProgress,
+	onDownloadRequested,
+	onNewWindowRequested,
+	respondWebviewDownload,
+	respondWebviewNewWindow,
+	setChildWebviewAutoResize,
+	setChildWebviewBounds,
+	setChildWebviewVisible,
+	setWebviewBackgroundColor,
+	setWebviewCookie,
+	setWebviewDownloadHandler,
+	setWebviewNewWindowHandler,
+	setWebviewUserAgent,
+	setWebviewZoom,
+	webview,
+	type ChildWebviewSummary,
+	type CreateChildWebviewOptions,
+	type DownloadFinishedEvent,
+	type DownloadProgressEvent,
+	type DownloadRequestedEvent,
+	type DownloadResponseOptions,
+	type NewWindowAction,
+	type NewWindowRequestedEvent,
+	type NewWindowResponseOptions,
+	type WebviewAutoResize,
+	type WebviewBoundsRect,
+	type WebviewClient,
+	type WebviewCookie,
+	type WebviewTargetOptions,
+} from "./webview.js";
+
 declare global {
 	interface Window {
 		__vulpi__?: VulpiBridge;
