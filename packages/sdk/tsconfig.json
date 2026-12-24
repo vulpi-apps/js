@@ -28,6 +28,9 @@
     { "path": "../plugin-autostart" },
     { "path": "../plugin-window-state" },
     { "path": "../plugin-positioner" },
+    { "path": "../plugin-sql" },
+    { "path": "../plugin-websocket" },
+    { "path": "../plugin-clipboard" },
     { "path": "../test" },
     { "path": "../window" }
   ],

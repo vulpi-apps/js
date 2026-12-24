@@ -1,4 +1,5 @@
 import {
+	Channel,
 	decodeBase64,
 	encodeBase64,
 	getBridge,
@@ -504,13 +505,376 @@ export async function fsWriteBytes(
 	);
 }
 
+export type SeekWhence = "start" | "current" | "end";
+
+export interface FsOpenOptions extends FsRootOptions {
+	read?: boolean;
+	write?: boolean;
+	append?: boolean;
+	create?: boolean;
+	truncate?: boolean;
+}
+
+export interface FsWatchOptions extends FsRootOptions {
+	recursive?: boolean;
+	delayMs?: number;
+	immediate?: boolean;
+	channel?: Channel<unknown>;
+}
+
+export interface FsWatchEvent {
+	watch_id: string;
+	kind: "create" | "modify" | "rename" | "delete";
+	paths: string[];
+	timestamp_ms: number;
+}
+
+export interface FsWatchHandle {
+	watchId: string;
+	channelId: string;
+	stop(): Promise<void>;
+}
+
+export interface FsReadLinesOptions extends FsRootOptions {
+	maxLineBytes?: number;
+	maxLines?: number;
+	channel?: Channel<unknown>;
+}
+
+export interface FsReadLinesResult {
+	lines: string[];
+	truncated: boolean;
+}
+
+export async function fsAppend(
+	pathOrToken: PathOrToken,
+	content: string | Uint8Array | ArrayBuffer,
+	options?: WriteFileOptions,
+): Promise<string> {
+	const resolved = resolvePathOrToken(pathOrToken, options, "fs.append");
+	const payload: Record<string, unknown> = {
+		...(options?.root ? { root: options.root } : {}),
+		...(resolved.path !== undefined ? { path: resolved.path } : {}),
+		...(resolved.token !== undefined ? { token: resolved.token } : {}),
+	};
+	if (typeof content === "string") {
+		payload.content = content;
+	} else {
+		const arr = content instanceof Uint8Array ? content : new Uint8Array(content);
+		payload.data_b64 = encodeBase64(arr);
+	}
+	return invoke<string>("fs.append", JSON.stringify(payload));
+}
+
+export async function appendTextFile(
+	pathOrToken: PathOrToken,
+	content: string,
+	options?: WriteFileOptions,
+): Promise<void> {
+	if (typeof content !== "string") {
+		throw new VulpiError("invalid_argument", "fs.append: content must be a string");
+	}
+	await fsAppend(pathOrToken, content, options);
+}
+
+export async function fsUnwatch(watchId: string): Promise<void> {
+	if (typeof watchId !== "string" || watchId.length === 0) {
+		throw new VulpiError("invalid_argument", "fs.unwatch: watchId must be a non-empty string");
+	}
+	await invoke<unknown>("fs.unwatch", JSON.stringify({ watch_id: watchId }));
+}
+
+let fsChannelCounter = 0;
+function nextFsChannelId(prefix: string): string {
+	fsChannelCounter += 1;
+	return `${prefix}-${Date.now().toString(36)}-${fsChannelCounter.toString(36)}`;
+}
+
+export async function fsWatch(
+	path: string,
+	onEvent: (event: FsWatchEvent) => void,
+	options: FsWatchOptions = {},
+): Promise<FsWatchHandle> {
+	requirePath(path, "fs.watch", true);
+	const channel =
+		options.channel ??
+		new Channel<unknown>(nextFsChannelId("fs-watch"), {
+			stream: true,
+			onData: (raw) => {
+				onEvent(parseJsonValue<FsWatchEvent>(raw, "fs.watch"));
+			},
+		});
+	if (options.channel) {
+		channel.onmessage = (raw) => {
+			onEvent(parseJsonValue<FsWatchEvent>(raw, "fs.watch"));
+		};
+	}
+	const raw = await invoke<unknown>(
+		"fs.watch",
+		JSON.stringify({
+			...(options.root ? { root: options.root } : {}),
+			path,
+			...(options.recursive !== undefined ? { recursive: Boolean(options.recursive) } : {}),
+			...(options.delayMs !== undefined ? { delay_ms: options.delayMs } : {}),
+			...(options.immediate !== undefined ? { immediate: Boolean(options.immediate) } : {}),
+			channel_id: channel.id,
+		}),
+	);
+	const parsed = parseJsonValue<{ watch_id: string; channel_id: string }>(raw, "fs.watch");
+	return {
+		watchId: parsed.watch_id,
+		channelId: parsed.channel_id ?? channel.id,
+		stop: async () => {
+			await fsUnwatch(parsed.watch_id);
+			channel.close();
+		},
+	};
+}
+
+export async function watchImmediate(
+	path: string,
+	onEvent: (event: FsWatchEvent) => void,
+	options: Omit<FsWatchOptions, "immediate" | "delayMs"> = {},
+): Promise<FsWatchHandle> {
+	return fsWatch(path, onEvent, { ...options, immediate: true, delayMs: 0 });
+}
+
+export async function fsHandleRead(
+	handleId: string,
+	maxBytes = 65536,
+): Promise<{ data: Uint8Array; bytesRead: number; eof: boolean }> {
+	if (typeof handleId !== "string" || handleId.length === 0) {
+		throw new VulpiError("invalid_argument", "fs.handle_read: handleId must be a non-empty string");
+	}
+	const raw = await invoke<unknown>(
+		"fs.handle_read",
+		JSON.stringify({ handle_id: handleId, max_bytes: maxBytes }),
+	);
+	const parsed = parseJsonValue<{ data_b64?: string; bytes_read?: number; eof?: boolean }>(
+		raw,
+		"fs.handle_read",
+	);
+	const data =
+		typeof parsed.data_b64 === "string" && parsed.data_b64.length > 0
+			? decodeBase64(parsed.data_b64)
+			: new Uint8Array(0);
+	return {
+		data,
+		bytesRead: Number(parsed.bytes_read ?? data.byteLength),
+		eof: Boolean(parsed.eof ?? data.byteLength === 0),
+	};
+}
+
+export async function fsHandleWrite(
+	handleId: string,
+	data: Uint8Array | ArrayBuffer | string,
+): Promise<number> {
+	if (typeof handleId !== "string" || handleId.length === 0) {
+		throw new VulpiError("invalid_argument", "fs.handle_write: handleId must be a non-empty string");
+	}
+	const payload: Record<string, unknown> = { handle_id: handleId };
+	if (typeof data === "string") {
+		payload.text = data;
+	} else {
+		const arr = data instanceof Uint8Array ? data : new Uint8Array(data);
+		payload.data_b64 = encodeBase64(arr);
+	}
+	const raw = await invoke<unknown>("fs.handle_write", JSON.stringify(payload));
+	const parsed = parseJsonValue<{ bytes_written?: number }>(raw, "fs.handle_write");
+	return Number(parsed.bytes_written ?? 0);
+}
+
+export async function fsHandleSeek(
+	handleId: string,
+	offset: number,
+	whence: SeekWhence = "start",
+): Promise<number> {
+	if (typeof handleId !== "string" || handleId.length === 0) {
+		throw new VulpiError("invalid_argument", "fs.handle_seek: handleId must be a non-empty string");
+	}
+	const raw = await invoke<unknown>(
+		"fs.handle_seek",
+		JSON.stringify({ handle_id: handleId, offset, whence }),
+	);
+	const parsed = parseJsonValue<{ position?: number }>(raw, "fs.handle_seek");
+	return Number(parsed.position ?? 0);
+}
+
+export async function fsHandleStat(handleId: string): Promise<FileStat> {
+	if (typeof handleId !== "string" || handleId.length === 0) {
+		throw new VulpiError("invalid_argument", "fs.handle_stat: handleId must be a non-empty string");
+	}
+	const raw = await invoke<unknown>("fs.handle_stat", JSON.stringify({ handle_id: handleId }));
+	return parseJsonValue<FileStat>(raw, "fs.handle_stat");
+}
+
+export async function fsHandleTruncate(handleId: string, size: number): Promise<void> {
+	if (typeof handleId !== "string" || handleId.length === 0) {
+		throw new VulpiError(
+			"invalid_argument",
+			"fs.handle_truncate: handleId must be a non-empty string",
+		);
+	}
+	await invoke<unknown>(
+		"fs.handle_truncate",
+		JSON.stringify({ handle_id: handleId, size }),
+	);
+}
+
+export async function fsHandleClose(handleId: string): Promise<void> {
+	if (typeof handleId !== "string" || handleId.length === 0) {
+		throw new VulpiError(
+			"invalid_argument",
+			"fs.handle_close: handleId must be a non-empty string",
+		);
+	}
+	await invoke<unknown>("fs.handle_close", JSON.stringify({ handle_id: handleId }));
+}
+
+export class FileHandle {
+	public readonly id: string;
+
+	public constructor(id: string) {
+		this.id = id;
+	}
+
+	public read(maxBytes = 65536): Promise<{ data: Uint8Array; bytesRead: number; eof: boolean }> {
+		return fsHandleRead(this.id, maxBytes);
+	}
+
+	public write(data: Uint8Array | ArrayBuffer | string): Promise<number> {
+		return fsHandleWrite(this.id, data);
+	}
+
+	public seek(offset: number, whence: SeekWhence = "start"): Promise<number> {
+		return fsHandleSeek(this.id, offset, whence);
+	}
+
+	public stat(): Promise<FileStat> {
+		return fsHandleStat(this.id);
+	}
+
+	public truncate(size: number): Promise<void> {
+		return fsHandleTruncate(this.id, size);
+	}
+
+	public close(): Promise<void> {
+		return fsHandleClose(this.id);
+	}
+}
+
+export async function fsOpen(
+	pathOrToken: PathOrToken,
+	options: FsOpenOptions = {},
+): Promise<FileHandle> {
+	const resolved = resolvePathOrToken(pathOrToken, options, "fs.open");
+	const raw = await invoke<unknown>(
+		"fs.open",
+		JSON.stringify({
+			...(options.root ? { root: options.root } : {}),
+			...(resolved.path !== undefined ? { path: resolved.path } : {}),
+			...(resolved.token !== undefined ? { token: resolved.token } : {}),
+			...(options.read !== undefined ? { read: Boolean(options.read) } : {}),
+			...(options.write !== undefined ? { write: Boolean(options.write) } : {}),
+			...(options.append !== undefined ? { append: Boolean(options.append) } : {}),
+			...(options.create !== undefined ? { create: Boolean(options.create) } : {}),
+			...(options.truncate !== undefined ? { truncate: Boolean(options.truncate) } : {}),
+		}),
+	);
+	const parsed = parseJsonValue<{ handle_id: string }>(raw, "fs.open");
+	return new FileHandle(parsed.handle_id);
+}
+
+export async function fsReadLines(
+	pathOrToken: PathOrToken,
+	options: FsReadLinesOptions = {},
+): Promise<FsReadLinesResult> {
+	const resolved = resolvePathOrToken(pathOrToken, options, "fs.read_lines");
+	const raw = await invoke<unknown>(
+		"fs.read_lines",
+		JSON.stringify({
+			...(options.root ? { root: options.root } : {}),
+			...(resolved.path !== undefined ? { path: resolved.path } : {}),
+			...(resolved.token !== undefined ? { token: resolved.token } : {}),
+			...(options.maxLineBytes !== undefined ? { max_line_bytes: options.maxLineBytes } : {}),
+			...(options.maxLines !== undefined ? { max_lines: options.maxLines } : {}),
+			...(options.channel ? { channel_id: options.channel.id } : {}),
+		}),
+	);
+	const parsed = parseJsonValue<{ lines?: unknown[]; truncated?: boolean }>(raw, "fs.read_lines");
+	return {
+		lines: Array.isArray(parsed.lines) ? parsed.lines.map(String) : [],
+		truncated: Boolean(parsed.truncated),
+	};
+}
+
+export async function readTextFileLines(
+	pathOrToken: PathOrToken,
+	onLine: (line: string, index: number) => void,
+	options: FsReadLinesOptions = {},
+): Promise<number> {
+	const resolved = resolvePathOrToken(pathOrToken, options, "fs.read_lines");
+	const owned = !options.channel;
+	let delivered = 0;
+	const handleLine = (raw: unknown) => {
+		const ev = parseJsonValue<{ kind?: string; line?: string; index?: number }>(
+			raw,
+			"fs.read_lines",
+		);
+		if (ev.kind === "line" && typeof ev.line === "string") {
+			onLine(ev.line, Number(ev.index ?? delivered));
+			delivered += 1;
+		}
+	};
+	const ch =
+		options.channel ??
+		new Channel<unknown>(nextFsChannelId("fs-lines"), {
+			stream: true,
+			onData: handleLine,
+		});
+	if (options.channel) {
+		ch.onmessage = handleLine;
+	}
+	try {
+		const raw = await invoke<unknown>(
+			"fs.read_lines",
+			JSON.stringify({
+				...(options.root ? { root: options.root } : {}),
+				...(resolved.path !== undefined ? { path: resolved.path } : {}),
+				...(resolved.token !== undefined ? { token: resolved.token } : {}),
+				...(options.maxLineBytes !== undefined ? { max_line_bytes: options.maxLineBytes } : {}),
+				...(options.maxLines !== undefined ? { max_lines: options.maxLines } : {}),
+				channel_id: ch.id,
+			}),
+		);
+		const parsed = parseJsonValue<{ total_lines?: number }>(raw, "fs.read_lines");
+		return Number(parsed.total_lines ?? delivered);
+	} finally {
+		if (owned) ch.close();
+	}
+}
+
 export const fs = {
 	read: fsRead,
 	write: fsWrite,
+	append: fsAppend,
+	appendTextFile,
 	readTextFile,
 	writeTextFile,
 	readTextFileByToken,
 	writeTextFileByToken,
+	readLines: fsReadLines,
+	readTextFileLines,
+	open: fsOpen,
+	handleRead: fsHandleRead,
+	handleWrite: fsHandleWrite,
+	handleSeek: fsHandleSeek,
+	handleStat: fsHandleStat,
+	handleTruncate: fsHandleTruncate,
+	handleClose: fsHandleClose,
+	watch: fsWatch,
+	watchImmediate,
+	unwatch: fsUnwatch,
 	list: fsList,
 	stat: fsStat,
 	mkdir: fsMkdir,

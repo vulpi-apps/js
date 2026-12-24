@@ -432,7 +432,7 @@ test("@vulpi-apps/cli bundles and exports all 4 Draft 2020-12 JSON Schemas", asy
 
 test("bump-version.mjs enforces alignment and atomically bumps manifests + lockfile", () => {
 	const checkLive = bumpWorkspaceVersion(null, { rootDir: ROOT, checkOnly: true });
-	assert.equal(checkLive.packagesCount, 47);
+	assert.equal(checkLive.packagesCount, 50);
 	assert.equal(checkLive.changedFiles.length, 0);
 	assert.equal(normalizeVersion("v1.2.3-rc.1"), "1.2.3-rc.1");
 	assert.throws(() => normalizeVersion("not-a-semver"), /Invalid SemVer/);

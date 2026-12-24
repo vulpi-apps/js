@@ -138,6 +138,18 @@
     "./positioner": {
       "types": "./dist/positioner.d.ts",
       "import": "./dist/positioner.js"
+    },
+    "./sql": {
+      "types": "./dist/sql.d.ts",
+      "import": "./dist/sql.js"
+    },
+    "./websocket": {
+      "types": "./dist/websocket.d.ts",
+      "import": "./dist/websocket.js"
+    },
+    "./clipboard": {
+      "types": "./dist/clipboard.d.ts",
+      "import": "./dist/clipboard.js"
     }
   },
   "files": [
@@ -148,6 +160,7 @@
   "dependencies": {
     "@vulpi-apps/api": "0.23.1",
     "@vulpi-apps/plugin-autostart": "0.23.1",
+    "@vulpi-apps/plugin-clipboard": "0.23.1",
     "@vulpi-apps/plugin-connectivity": "0.23.1",
     "@vulpi-apps/plugin-deep-link": "0.23.1",
     "@vulpi-apps/plugin-dialog": "0.23.1",
@@ -165,9 +178,11 @@
     "@vulpi-apps/plugin-power": "0.23.1",
     "@vulpi-apps/plugin-sidecar": "0.23.1",
     "@vulpi-apps/plugin-single-instance": "0.23.1",
+    "@vulpi-apps/plugin-sql": "0.23.1",
     "@vulpi-apps/plugin-storage": "0.23.1",
     "@vulpi-apps/plugin-tray": "0.23.1",
     "@vulpi-apps/plugin-updater": "0.23.1",
+    "@vulpi-apps/plugin-websocket": "0.23.1",
     "@vulpi-apps/plugin-window-state": "0.23.1",
     "@vulpi-apps/test": "0.23.1",
     "@vulpi-apps/window": "0.23.1"

@@ -38,6 +38,9 @@
     { "path": "./packages/plugin-global-shortcut" },
     { "path": "./packages/plugin-autostart" },
     { "path": "./packages/plugin-window-state" },
-    { "path": "./packages/plugin-positioner" }
+    { "path": "./packages/plugin-positioner" },
+    { "path": "./packages/plugin-sql" },
+    { "path": "./packages/plugin-websocket" },
+    { "path": "./packages/plugin-clipboard" }
   ]
 }

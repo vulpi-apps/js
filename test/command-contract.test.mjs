@@ -22,9 +22,9 @@ import { checkCommandParity } from "../scripts/check-command-parity.mjs";
 
 test("JS packages and Vulpi V command manifest have 100% symmetric command parity (#259)", () => {
 	const res = checkCommandParity();
-	assert.equal(res.adapterCount, 221);
+	assert.equal(res.adapterCount, 258);
 	assert.equal(res.builtinCount, 1);
-	assert.equal(res.total, 222);
+	assert.equal(res.total, 259);
 });
 
 test("new symmetric JS wrappers invoke exact V command names (#259)", async () => {
