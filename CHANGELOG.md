@@ -2,6 +2,17 @@
 
 All notable changes to `@vulpi-apps/*` packages are documented in this file.
 
+## [0.23.0] - 2026-12-24
+
+### Added
+
+- **Multi-window APIs and native window option setters (`#56`)**: Added `createWindow`, `WebviewWindow`, `getAllWindows`, `getByLabel`, `WindowHandle.emitTo`, and all 11 capability-gated native option setters (`setDecorations`, `setAlwaysOnTop`, `setAlwaysOnBottom`, `setResizable`, `setClosable`, `setMinimizable`, `setMaximizable`, `setMinSize`, `setMaxSize`, `setIcon`, `center`) in `@vulpi-apps/api/window`, re-exported from `@vulpi-apps/window` and `@vulpi-apps/sdk/window`.
+- **Wave 2 runtime plugin packages (`#55`)**: Added `@vulpi-apps/plugin-updater`, `@vulpi-apps/plugin-tray`, `@vulpi-apps/plugin-deep-link`, and `@vulpi-apps/plugin-single-instance` with typed IPC clients, `@vulpi-apps/sdk` re-exports, SBOM allowlist entries, and full command contract parity (`179` commands in `packages/api/commands.json`, aligned with `vulpi` `v0.23.0`).
+
+### Changed
+
+- Aligned all 42 workspace packages, `package-lock.json`, and staged CLI binaries to `0.23.0` (matching `vulpi` `v0.23.0`).
+
 ## [0.22.3] - 2026-12-24
 
 ### Fixed and Added
