@@ -2,6 +2,21 @@
 
 All notable changes to `@vulpi-apps/*` packages are documented in this file.
 
+## [0.23.1] - 2026-12-24
+
+### Added
+
+- **Process exit/relaunch and declarative CLI matches (`#58`)**: Added `process.exit`
+  (`exitProcess`, `process.exit`, `app.exit`), `process.relaunch` (`relaunchProcess`,
+  `process.relaunch`, `app.relaunch`), and `cli.matches` (`getCliMatches`, `cli.getMatches`,
+  `cli.matches`, `app.cliMatches`) wrappers, TypeScript types, and unit tests in `@vulpi-apps/api`,
+  updating `packages/api/commands.json` to `182` commands (`181` adapter + `1` builtin) aligned
+  with `vulpi` `v0.23.1`.
+
+### Changed
+
+- Aligned all 42 workspace packages, `package-lock.json`, bundled schemas, and staged CLI binaries to `0.23.1` (matching `vulpi` `v0.23.1`).
+
 ## [0.23.0] - 2026-12-24
 
 ### Added
