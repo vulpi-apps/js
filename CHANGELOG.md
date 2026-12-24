@@ -2,6 +2,39 @@
 
 All notable changes to `@vulpi-apps/*` packages are documented in this file.
 
+## [0.24.0] - 2026-12-24
+
+### Added
+
+- **Window polish APIs, events, and desktop runtime plugin packages (`#60`)**: Added typed
+  `@vulpi-apps/api/window` and `@vulpi-apps/window` methods for drag regions, resize dragging,
+  macOS title bar style/hidden title/traffic lights, theme API (`theme`, `setTheme`), window
+  events (`onFocusChanged`, `onCloseRequested` veto handshake, `onDestroyed`, `onScaleChanged`,
+  `onThemeChanged`), taskbar/dock integration (progress bar, badge count/label, overlay icon,
+  user attention, skip taskbar), and advanced window attributes (effects, content protection,
+  background color, cursor controls, click-through, all-workspaces, shadow, simple fullscreen).
+  Added `@vulpi-apps/plugin-global-shortcut`, `@vulpi-apps/plugin-autostart`,
+  `@vulpi-apps/plugin-window-state`, and `@vulpi-apps/plugin-positioner` with `@vulpi-apps/sdk`
+  re-exports.
+- **Core data and productivity plugin packages (`#61`)**: Added `@vulpi-apps/plugin-sql` (typed
+  SQLite client with exact `bigint`, `NULL`, and `Uint8Array` blobs, migrations, and named
+  statements), `@vulpi-apps/plugin-websocket` (native WebSocket client over `Channel`),
+  `@vulpi-apps/plugin-clipboard` (plain text, HTML with fallback, PNG/RGBA images, clear),
+  streaming file-backed `uploadFile` / `http.upload` in `@vulpi-apps/plugin-http`,
+  `fsAppend` / `fsWatch` / `fsOpen` (`FileHandle`) / `fsReadLines` in `@vulpi-apps/plugin-fs`,
+  and `JsonStore` / `loadStore` in `@vulpi-apps/plugin-storage`. Updated
+  `packages/api/commands.json` to `259` commands (`258` adapter + `1` builtin) with symmetric
+  parity against `vulpi` `v0.24.0`.
+- **Windows arm64 CLI package, universal macOS target, and synced schemas (`#62`)**: Added
+  `@vulpi-apps/cli-win32-arm64` optional platform package, wired `win32:arm64` and
+  `macos-universal` / `darwin-universal` / `universal-apple-darwin` / `windows-arm64` targets in
+  `@vulpi-apps/cli`, and synced bundled Draft 2020-12 schemas with `vulpi` `v0.24.0`.
+
+### Changed
+
+- Aligned all 50 workspace packages, `package-lock.json`, bundled schemas, and staged CLI
+  binaries to `0.24.0` (matching `vulpi` `v0.24.0`).
+
 ## [0.23.1] - 2026-12-24
 
 ### Added
