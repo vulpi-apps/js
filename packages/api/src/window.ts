@@ -107,6 +107,117 @@ export interface WindowIconInput {
 	height?: number;
 }
 
+export type ResizeDirection =
+	| "East"
+	| "North"
+	| "NorthEast"
+	| "NorthWest"
+	| "South"
+	| "SouthEast"
+	| "SouthWest"
+	| "West";
+
+export type TitleBarStyle = "visible" | "transparent" | "overlay";
+
+export type WindowTheme = "light" | "dark";
+
+export type SetThemeInput = WindowTheme | "system" | null;
+
+export type ProgressBarStatus = "none" | "normal" | "indeterminate" | "paused" | "error";
+
+export interface ProgressBarState {
+	status: ProgressBarStatus;
+	progress?: number;
+}
+
+export type UserAttentionType = "none" | "critical" | "informational" | null;
+
+export type WindowEffect =
+	| "none"
+	| "mica"
+	| "mica_dark"
+	| "mica_light"
+	| "tabbed"
+	| "acrylic"
+	| "blur"
+	| "vibrancy_sidebar"
+	| "vibrancy_hud"
+	| "vibrancy_popover"
+	| "vibrancy_sheet"
+	| "vibrancy_under_window"
+	| "vibrancy_header"
+	| "vibrancy_menu"
+	| "vibrancy_titlebar";
+
+export interface WindowEffectsConfig {
+	effect: WindowEffect;
+	radius?: number;
+	state?: "active" | "inactive" | "follows_window_active_state";
+}
+
+export type RgbaColor = string | { r: number; g: number; b: number; a?: number };
+
+export type CursorIcon =
+	| "default"
+	| "crosshair"
+	| "hand"
+	| "pointer"
+	| "arrow"
+	| "move"
+	| "text"
+	| "wait"
+	| "help"
+	| "progress"
+	| "not_allowed"
+	| "context_menu"
+	| "cell"
+	| "vertical_text"
+	| "alias"
+	| "copy"
+	| "no_drop"
+	| "grab"
+	| "grabbing"
+	| "all_scroll"
+	| "zoom_in"
+	| "zoom_out"
+	| "e_resize"
+	| "n_resize"
+	| "ne_resize"
+	| "nw_resize"
+	| "s_resize"
+	| "se_resize"
+	| "sw_resize"
+	| "w_resize"
+	| "ew_resize"
+	| "ns_resize"
+	| "nesw_resize"
+	| "nwse_resize"
+	| "col_resize"
+	| "row_resize";
+
+export interface ScaleFactorChangedEvent {
+	scaleFactor: number;
+	scale_factor: number;
+	size: WindowSize;
+}
+
+export interface WindowDestroyedEvent {
+	windowId: number;
+	label: string;
+}
+
+export interface CloseRequestedEvent {
+	readonly requestId: string;
+	readonly windowId: number;
+	readonly label: string;
+	preventDefault(): void;
+	isDefaultPrevented(): boolean;
+}
+
+export interface CloseRequestedOptions {
+	timeoutMs?: number;
+}
+
 export interface CreateWindowOptions {
 	label: string;
 	title?: string;
@@ -196,7 +307,39 @@ export interface WindowHandle {
 	close(): Promise<void>;
 	onMoved(handler: VulpiHandler<WindowPosition>): Unsubscribe;
 	onResized(handler: VulpiHandler<WindowSize>): Unsubscribe;
+	onFocusChanged(handler: VulpiHandler<boolean>): Unsubscribe;
+	onCloseRequested(
+		handler: (event: CloseRequestedEvent) => void | Promise<void>,
+		options?: CloseRequestedOptions,
+	): Unsubscribe;
+	onDestroyed(handler: VulpiHandler<WindowDestroyedEvent>): Unsubscribe;
+	onScaleChanged(handler: VulpiHandler<ScaleFactorChangedEvent>): Unsubscribe;
+	onThemeChanged(handler: VulpiHandler<WindowTheme>): Unsubscribe;
 	onDragDropEvent(handler: VulpiHandler<DragDropEvent>): Unsubscribe;
+	startDragging(): Promise<void>;
+	startResizeDragging(direction: ResizeDirection): Promise<void>;
+	setTitleBarStyle(style: TitleBarStyle): Promise<void>;
+	setHiddenTitle(hidden: boolean): Promise<void>;
+	setTrafficLightPosition(position: WindowPosition): Promise<void>;
+	theme(): Promise<WindowTheme>;
+	setTheme(theme: SetThemeInput): Promise<void>;
+	setProgressBar(state: ProgressBarState): Promise<void>;
+	setBadgeCount(count: number | null): Promise<void>;
+	setBadgeLabel(label: string | null): Promise<void>;
+	setOverlayIcon(icon: WindowIconInput | null): Promise<void>;
+	requestUserAttention(type: UserAttentionType): Promise<void>;
+	setSkipTaskbar(skip: boolean): Promise<void>;
+	setEffects(config: WindowEffectsConfig): Promise<void>;
+	setContentProtected(protectedFlag: boolean): Promise<void>;
+	setBackgroundColor(color: RgbaColor): Promise<void>;
+	setCursorIcon(icon: CursorIcon): Promise<void>;
+	setCursorVisible(visible: boolean): Promise<void>;
+	setCursorPosition(position: WindowPosition, logical?: boolean): Promise<void>;
+	setCursorGrab(grab: boolean): Promise<void>;
+	setIgnoreCursorEvents(ignore: boolean): Promise<void>;
+	setVisibleOnAllWorkspaces(visible: boolean): Promise<void>;
+	setShadow(shadow: boolean): Promise<void>;
+	setSimpleFullscreen(fullscreen: boolean): Promise<void>;
 	emit(event: string, payload?: unknown): Promise<void>;
 	emitTo(event: string, payload?: unknown): Promise<NativeEmitResult>;
 }
@@ -694,6 +837,320 @@ export function getCurrentWindow(labelOrOptions: string | WindowOptions = "main"
 			return listen<unknown>("window:resized", (raw) => {
 				handler(normalizeSizePayload(raw));
 			});
+		},
+		onFocusChanged(handler: VulpiHandler<boolean>): Unsubscribe {
+			if (typeof handler !== "function") {
+				throw new VulpiError(
+					"invalid_argument",
+					"window.onFocusChanged: handler must be a function",
+				);
+			}
+			return listen<unknown>("window:focus_changed", (raw) => {
+				const parsed =
+					typeof raw === "boolean"
+						? raw
+						: Boolean(
+								parseJson<{ focused?: boolean }>(raw, "window:focus_changed").focused,
+							);
+				handler(parsed);
+			});
+		},
+		onCloseRequested(
+			handler: (event: CloseRequestedEvent) => void | Promise<void>,
+			options?: CloseRequestedOptions,
+		): Unsubscribe {
+			if (typeof handler !== "function") {
+				throw new VulpiError(
+					"invalid_argument",
+					"window.onCloseRequested: handler must be a function",
+				);
+			}
+			const timeoutMs = options?.timeoutMs ?? 2000;
+			void invoke(
+				"window.set_close_handler",
+				JSON.stringify({ window_id: windowId, enabled: true, timeout_ms: timeoutMs }),
+			).catch(() => {});
+			const off = listen<unknown>("window:close_requested", (raw) => {
+				const parsed = parseJson<{
+					request_id?: string;
+					window_id?: number;
+					label?: string;
+				}>(raw, "window:close_requested");
+				const reqId = String(parsed.request_id ?? "");
+				const targetWid = typeof parsed.window_id === "number" ? parsed.window_id : windowId;
+				const targetLbl = typeof parsed.label === "string" ? parsed.label : label;
+				let prevented = false;
+				const ev: CloseRequestedEvent = {
+					requestId: reqId,
+					windowId: targetWid,
+					label: targetLbl,
+					preventDefault() {
+						prevented = true;
+					},
+					isDefaultPrevented() {
+						return prevented;
+					},
+				};
+				void Promise.resolve()
+					.then(() => handler(ev))
+					.catch(() => {})
+					.finally(() => {
+						if (reqId) {
+							void invoke(
+								"window.respond_close_request",
+								JSON.stringify({
+									window_id: targetWid,
+									request_id: reqId,
+									prevent_default: prevented,
+								}),
+							).catch(() => {});
+						}
+					});
+			});
+			let active = true;
+			return () => {
+				if (!active) return;
+				active = false;
+				off();
+				void invoke(
+					"window.set_close_handler",
+					JSON.stringify({ window_id: windowId, enabled: false }),
+				).catch(() => {});
+			};
+		},
+		onDestroyed(handler: VulpiHandler<WindowDestroyedEvent>): Unsubscribe {
+			if (typeof handler !== "function") {
+				throw new VulpiError(
+					"invalid_argument",
+					"window.onDestroyed: handler must be a function",
+				);
+			}
+			return listen<unknown>("window:destroyed", (raw) => {
+				const parsed = parseJson<{ window_id?: number; windowId?: number; label?: string }>(
+					raw,
+					"window:destroyed",
+				);
+				handler({
+					windowId: Number(parsed.window_id ?? parsed.windowId ?? 0),
+					label: String(parsed.label ?? ""),
+				});
+			});
+		},
+		onScaleChanged(handler: VulpiHandler<ScaleFactorChangedEvent>): Unsubscribe {
+			if (typeof handler !== "function") {
+				throw new VulpiError(
+					"invalid_argument",
+					"window.onScaleChanged: handler must be a function",
+				);
+			}
+			return listen<unknown>("window:scale_changed", (raw) => {
+				const parsed = parseJson<{
+					scale_factor?: number;
+					scaleFactor?: number;
+					width?: number;
+					height?: number;
+				}>(raw, "window:scale_changed");
+				const sf = Number(parsed.scale_factor ?? parsed.scaleFactor ?? 1);
+				handler({
+					scaleFactor: sf,
+					scale_factor: sf,
+					size: {
+						width: Number(parsed.width ?? 0),
+						height: Number(parsed.height ?? 0),
+					},
+				});
+			});
+		},
+		onThemeChanged(handler: VulpiHandler<WindowTheme>): Unsubscribe {
+			if (typeof handler !== "function") {
+				throw new VulpiError(
+					"invalid_argument",
+					"window.onThemeChanged: handler must be a function",
+				);
+			}
+			return listen<unknown>("window:theme_changed", (raw) => {
+				const t =
+					typeof raw === "string" && (raw === "light" || raw === "dark")
+						? raw
+						: parseJson<{ theme?: string }>(raw, "window:theme_changed").theme;
+				handler(t === "dark" ? "dark" : "light");
+			});
+		},
+		async startDragging() {
+			await invoke("window.start_dragging", windowIdPayload(windowId));
+		},
+		async startResizeDragging(direction: ResizeDirection) {
+			if (typeof direction !== "string" || direction.trim().length === 0) {
+				throw new VulpiError(
+					"invalid_argument",
+					"window.startResizeDragging: direction is required",
+				);
+			}
+			await invoke(
+				"window.start_resize_dragging",
+				JSON.stringify({ window_id: windowId, direction }),
+			);
+		},
+		async setTitleBarStyle(style: TitleBarStyle) {
+			await invoke(
+				"window.set_title_bar_style",
+				JSON.stringify({ window_id: windowId, style }),
+			);
+		},
+		async setHiddenTitle(hidden: boolean) {
+			await invoke(
+				"window.set_hidden_title",
+				JSON.stringify({ window_id: windowId, hidden: Boolean(hidden) }),
+			);
+		},
+		async setTrafficLightPosition(position: WindowPosition) {
+			await invoke(
+				"window.set_traffic_light_position",
+				JSON.stringify({ window_id: windowId, x: position.x, y: position.y }),
+			);
+		},
+		async theme(): Promise<WindowTheme> {
+			const raw = await invoke<unknown>("window.theme", windowIdPayload(windowId));
+			if (raw === "dark" || raw === "light") return raw;
+			const parsed = parseJson<{ theme?: string }>(raw, "window.theme");
+			return parsed.theme === "dark" ? "dark" : "light";
+		},
+		async setTheme(theme: SetThemeInput) {
+			await invoke(
+				"window.set_theme",
+				JSON.stringify({ window_id: windowId, theme: theme ?? "system" }),
+			);
+		},
+		async setProgressBar(state: ProgressBarState) {
+			await invoke(
+				"window.set_progress_bar",
+				JSON.stringify({
+					window_id: windowId,
+					status: state.status,
+					...(state.progress !== undefined ? { progress: state.progress } : {}),
+				}),
+			);
+		},
+		async setBadgeCount(count: number | null) {
+			await invoke(
+				"window.set_badge_count",
+				JSON.stringify({ window_id: windowId, count }),
+			);
+		},
+		async setBadgeLabel(badge: string | null) {
+			await invoke(
+				"window.set_badge_label",
+				JSON.stringify({ window_id: windowId, badge }),
+			);
+		},
+		async setOverlayIcon(icon: WindowIconInput | null) {
+			if (icon === null) {
+				await invoke("window.set_overlay_icon", JSON.stringify({ window_id: windowId }));
+				return;
+			}
+			const pathVal = typeof icon.path === "string" ? icon.path.trim() : "";
+			let rgbaB64 = typeof icon.rgbaBase64 === "string" ? icon.rgbaBase64.trim() : "";
+			if (!rgbaB64 && icon.rgba !== undefined) {
+				const arr = icon.rgba instanceof Uint8Array ? icon.rgba : new Uint8Array(icon.rgba);
+				rgbaB64 = bytesToBase64(arr);
+			}
+			await invoke(
+				"window.set_overlay_icon",
+				JSON.stringify({
+					window_id: windowId,
+					...(pathVal ? { path: pathVal } : {}),
+					...(rgbaB64 ? { rgba_b64: rgbaB64, width: icon.width ?? 0, height: icon.height ?? 0 } : {}),
+				}),
+			);
+		},
+		async requestUserAttention(type: UserAttentionType) {
+			await invoke(
+				"window.request_user_attention",
+				JSON.stringify({ window_id: windowId, type: type ?? "none" }),
+			);
+		},
+		async setSkipTaskbar(skip: boolean) {
+			await invoke(
+				"window.set_skip_taskbar",
+				JSON.stringify({ window_id: windowId, skip: Boolean(skip) }),
+			);
+		},
+		async setEffects(config: WindowEffectsConfig) {
+			await invoke(
+				"window.set_effects",
+				JSON.stringify({
+					window_id: windowId,
+					effect: config.effect,
+					...(config.radius !== undefined ? { radius: config.radius } : {}),
+					...(config.state !== undefined ? { state: config.state } : {}),
+				}),
+			);
+		},
+		async setContentProtected(protectedFlag: boolean) {
+			await invoke(
+				"window.set_content_protected",
+				JSON.stringify({ window_id: windowId, protected: Boolean(protectedFlag) }),
+			);
+		},
+		async setBackgroundColor(color: RgbaColor) {
+			const payload =
+				typeof color === "string"
+					? { window_id: windowId, color }
+					: { window_id: windowId, r: color.r, g: color.g, b: color.b, a: color.a ?? 255 };
+			await invoke("window.set_background_color", JSON.stringify(payload));
+		},
+		async setCursorIcon(icon: CursorIcon) {
+			await invoke(
+				"window.set_cursor_icon",
+				JSON.stringify({ window_id: windowId, icon }),
+			);
+		},
+		async setCursorVisible(visible: boolean) {
+			await invoke(
+				"window.set_cursor_visible",
+				JSON.stringify({ window_id: windowId, visible: Boolean(visible) }),
+			);
+		},
+		async setCursorPosition(position: WindowPosition, logical = true) {
+			await invoke(
+				"window.set_cursor_position",
+				JSON.stringify({
+					window_id: windowId,
+					x: position.x,
+					y: position.y,
+					logical: Boolean(logical),
+				}),
+			);
+		},
+		async setCursorGrab(grab: boolean) {
+			await invoke(
+				"window.set_cursor_grab",
+				JSON.stringify({ window_id: windowId, grab: Boolean(grab) }),
+			);
+		},
+		async setIgnoreCursorEvents(ignore: boolean) {
+			await invoke(
+				"window.set_ignore_cursor_events",
+				JSON.stringify({ window_id: windowId, ignore: Boolean(ignore) }),
+			);
+		},
+		async setVisibleOnAllWorkspaces(visible: boolean) {
+			await invoke(
+				"window.set_visible_on_all_workspaces",
+				JSON.stringify({ window_id: windowId, visible: Boolean(visible) }),
+			);
+		},
+		async setShadow(shadow: boolean) {
+			await invoke(
+				"window.set_shadow",
+				JSON.stringify({ window_id: windowId, shadow: Boolean(shadow) }),
+			);
+		},
+		async setSimpleFullscreen(fullscreen: boolean) {
+			await invoke(
+				"window.set_simple_fullscreen",
+				JSON.stringify({ window_id: windowId, fullscreen: Boolean(fullscreen) }),
+			);
 		},
 		onDragDropEvent(handler: VulpiHandler<DragDropEvent>): Unsubscribe {
 			if (typeof handler !== "function") {

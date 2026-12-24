@@ -122,6 +122,22 @@
     "./single-instance": {
       "types": "./dist/single-instance.d.ts",
       "import": "./dist/single-instance.js"
+    },
+    "./global-shortcut": {
+      "types": "./dist/global-shortcut.d.ts",
+      "import": "./dist/global-shortcut.js"
+    },
+    "./autostart": {
+      "types": "./dist/autostart.d.ts",
+      "import": "./dist/autostart.js"
+    },
+    "./window-state": {
+      "types": "./dist/window-state.d.ts",
+      "import": "./dist/window-state.js"
+    },
+    "./positioner": {
+      "types": "./dist/positioner.d.ts",
+      "import": "./dist/positioner.js"
     }
   },
   "files": [
@@ -131,10 +147,12 @@
   ],
   "dependencies": {
     "@vulpi-apps/api": "0.23.1",
+    "@vulpi-apps/plugin-autostart": "0.23.1",
     "@vulpi-apps/plugin-connectivity": "0.23.1",
     "@vulpi-apps/plugin-deep-link": "0.23.1",
     "@vulpi-apps/plugin-dialog": "0.23.1",
     "@vulpi-apps/plugin-fs": "0.23.1",
+    "@vulpi-apps/plugin-global-shortcut": "0.23.1",
     "@vulpi-apps/plugin-http": "0.23.1",
     "@vulpi-apps/plugin-i18n": "0.23.1",
     "@vulpi-apps/plugin-idle": "0.23.1",
@@ -143,12 +161,14 @@
     "@vulpi-apps/plugin-notification": "0.23.1",
     "@vulpi-apps/plugin-opener": "0.23.1",
     "@vulpi-apps/plugin-os": "0.23.1",
+    "@vulpi-apps/plugin-positioner": "0.23.1",
     "@vulpi-apps/plugin-power": "0.23.1",
     "@vulpi-apps/plugin-sidecar": "0.23.1",
     "@vulpi-apps/plugin-single-instance": "0.23.1",
     "@vulpi-apps/plugin-storage": "0.23.1",
     "@vulpi-apps/plugin-tray": "0.23.1",
     "@vulpi-apps/plugin-updater": "0.23.1",
+    "@vulpi-apps/plugin-window-state": "0.23.1",
     "@vulpi-apps/test": "0.23.1",
     "@vulpi-apps/window": "0.23.1"
   },

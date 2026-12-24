@@ -150,6 +150,10 @@ jobs:
             "vulpi-apps-plugin-tray-${ver}.tgz"
             "vulpi-apps-plugin-deep-link-${ver}.tgz"
             "vulpi-apps-plugin-single-instance-${ver}.tgz"
+            "vulpi-apps-plugin-global-shortcut-${ver}.tgz"
+            "vulpi-apps-plugin-autostart-${ver}.tgz"
+            "vulpi-apps-plugin-window-state-${ver}.tgz"
+            "vulpi-apps-plugin-positioner-${ver}.tgz"
             "vulpi-apps-sdk-${ver}.tgz"
           )
           registry_base="https://registry.npmjs.org"

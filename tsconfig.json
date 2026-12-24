@@ -34,6 +34,10 @@
     { "path": "./packages/plugin-updater" },
     { "path": "./packages/plugin-tray" },
     { "path": "./packages/plugin-deep-link" },
-    { "path": "./packages/plugin-single-instance" }
+    { "path": "./packages/plugin-single-instance" },
+    { "path": "./packages/plugin-global-shortcut" },
+    { "path": "./packages/plugin-autostart" },
+    { "path": "./packages/plugin-window-state" },
+    { "path": "./packages/plugin-positioner" }
   ]
 }
