@@ -64,6 +64,8 @@ export interface HttpRequestOptions extends Omit<InvokeOptions, "headers"> {
 	autoDecompress?: boolean;
 	decompress?: boolean;
 	proxyUrl?: string;
+	/** Enable HTTP/2 (`h2`) ALPN negotiation with automatic HTTP/1.1 fallback. */
+	http2?: boolean;
 }
 
 export interface HttpResponse {
@@ -137,6 +139,8 @@ export interface HttpDownloadOptions extends Omit<InvokeOptions, "headers"> {
 	autoDecompress?: boolean;
 	decompress?: boolean;
 	proxyUrl?: string;
+	/** Enable HTTP/2 (`h2`) ALPN negotiation with automatic HTTP/1.1 fallback. */
+	http2?: boolean;
 }
 
 export interface HttpDownloadResult {
@@ -586,6 +590,7 @@ export async function httpRequest(options: HttpRequestOptions): Promise<HttpResp
 		...(options.maxBytes !== undefined ? { max_bytes: options.maxBytes } : {}),
 		...(effectiveDecompress !== undefined ? { auto_decompress: effectiveDecompress } : {}),
 		...(proxyUrl !== undefined ? { proxy_url: proxyUrl } : {}),
+		...(options.http2 !== undefined ? { http2: Boolean(options.http2) } : {}),
 	});
 	const raw = await invoke<unknown>("http.request", payload, {
 		signal: options.signal,
@@ -645,6 +650,7 @@ export async function httpRequestV2(options: HttpRequestOptions): Promise<HttpRe
 		...(options.maxBytes !== undefined ? { max_bytes: options.maxBytes } : {}),
 		...(effectiveDecompress !== undefined ? { auto_decompress: effectiveDecompress } : {}),
 		...(proxyUrl !== undefined ? { proxy_url: proxyUrl } : {}),
+		...(options.http2 !== undefined ? { http2: Boolean(options.http2) } : {}),
 	});
 	const raw = await invoke<unknown>("http.request_v2", payload, {
 		signal: options.signal,
@@ -737,6 +743,7 @@ export async function streamHttp(
 				...(options.maxBytes !== undefined ? { max_bytes: options.maxBytes } : {}),
 				...(effectiveDecompress !== undefined ? { auto_decompress: effectiveDecompress } : {}),
 				...(proxyUrl !== undefined ? { proxy_url: proxyUrl } : {}),
+				...(options.http2 !== undefined ? { http2: Boolean(options.http2) } : {}),
 			}),
 			{
 				signal,
@@ -810,6 +817,7 @@ export async function downloadFile(options: HttpDownloadOptions): Promise<HttpDo
 		...(effectiveTimeoutMs !== undefined ? { timeout_ms: effectiveTimeoutMs } : {}),
 		...(effectiveDecompress !== undefined ? { auto_decompress: effectiveDecompress } : {}),
 		...(proxyUrl !== undefined ? { proxy_url: proxyUrl } : {}),
+		...(options.http2 !== undefined ? { http2: Boolean(options.http2) } : {}),
 	});
 	const raw = await invoke<unknown>("http.download", payload, {
 		signal: options.signal,
@@ -855,6 +863,7 @@ export interface HttpUploadOptions extends Omit<InvokeOptions, "headers"> {
 	totalTimeoutMs?: number;
 	timeoutMs?: number;
 	proxyUrl?: string;
+	http2?: boolean;
 	streamId?: string;
 	onProgress?: (event: HttpUploadProgressEvent) => void;
 }
@@ -940,6 +949,7 @@ export async function uploadFile(
 				...(totalTimeoutMs !== undefined ? { total_timeout_ms: totalTimeoutMs } : {}),
 				...(timeoutMs !== undefined ? { timeout_ms: timeoutMs } : {}),
 				...(proxyUrl !== undefined ? { proxy_url: proxyUrl } : {}),
+				...(options.http2 !== undefined ? { http2: Boolean(options.http2) } : {}),
 				stream_id: streamId,
 				...(activeChannel ? { channel_id: activeChannel.id } : {}),
 			}),

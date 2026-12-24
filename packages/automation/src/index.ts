@@ -1,5 +1,6 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import net from "node:net";
+import { promisify } from "node:util";
 import {
 	VulpiError,
 	type InvokeOptions,
@@ -7,6 +8,10 @@ import {
 	type VulpiBridge,
 	type VulpiHandler,
 } from "@vulpi-apps/api";
+
+const execFileAsync = promisify(execFile);
+
+export type AutomationPlatform = "linux" | "win32" | "darwin";
 
 export interface AutomationDriver {
 	readonly mode: "bridge" | "webdriver";
@@ -156,8 +161,18 @@ interface WebDriverResponse<T> {
 	value: T;
 }
 
+function stripTrailingSlashes(url: string): string {
+	let end = url.length;
+	while (end > 0 && url.charCodeAt(end - 1) === 47) {
+		end -= 1;
+	}
+	return end === url.length ? url : url.slice(0, end);
+}
+
 /**
- * Minimal W3C WebDriver HTTP client for live display/headless E2E runs.
+ * Minimal W3C WebDriver HTTP client for live display/headless E2E runs across
+ * Linux (`WebKitWebDriver`), Windows (`msedgedriver` in WebView2 mode), and
+ * macOS (`vulpi.automation` test-only loopback bridge driver).
  */
 export class WebDriverAutomationDriver implements AutomationDriver {
 	readonly mode = "webdriver" as const;
@@ -167,7 +182,7 @@ export class WebDriverAutomationDriver implements AutomationDriver {
 	#sessionId: string | null = null;
 
 	constructor(options: WebDriverOptions) {
-		this.#baseUrl = options.endpointUrl.replace(/\/+$/, "");
+		this.#baseUrl = stripTrailingSlashes(options.endpointUrl);
 		this.#fetch = options.fetchImpl ?? fetch;
 		this.#capabilities = options.capabilities ?? {};
 	}
@@ -326,19 +341,154 @@ export function createAutomationSession(
 	return createBridgeAutomationDriver(options);
 }
 
+export interface DriverCompatibilityCheck {
+	readonly compatible: boolean;
+	readonly driverVersion: string;
+	readonly runtimeVersion: string;
+	readonly driverMajor: number | null;
+	readonly runtimeMajor: number | null;
+	readonly message?: string;
+}
+
+/**
+ * Extracts the major version number from version strings like
+ * `"Microsoft Edge WebDriver 134.0.3124.51 (...)"` or `"134.0.3124.85"`.
+ */
+export function parseDriverMajorVersion(versionOutput: string): number | null {
+	const match = /\b(\d+)\.\d+/.exec(String(versionOutput ?? ""));
+	if (!match) return null;
+	const major = Number(match[1]);
+	return Number.isInteger(major) && major > 0 ? major : null;
+}
+
+/**
+ * Checks whether `msedgedriver` and the installed Microsoft Edge WebView2
+ * Runtime share the same major version, returning a clear actionable message
+ * when mismatched.
+ */
+export function checkWebView2DriverCompatibility(
+	driverVersion: string,
+	runtimeVersion: string,
+): DriverCompatibilityCheck {
+	const driverMajor = parseDriverMajorVersion(driverVersion);
+	const runtimeMajor = parseDriverMajorVersion(runtimeVersion);
+	if (driverMajor === null) {
+		return {
+			compatible: false,
+			driverVersion,
+			runtimeVersion,
+			driverMajor: null,
+			runtimeMajor,
+			message: `Could not parse msedgedriver version "${driverVersion}". Ensure msedgedriver matches WebView2 Runtime "${runtimeVersion}".`,
+		};
+	}
+	if (runtimeMajor === null) {
+		return {
+			compatible: false,
+			driverVersion,
+			runtimeVersion,
+			driverMajor,
+			runtimeMajor: null,
+			message: `Could not parse installed WebView2 Runtime version "${runtimeVersion}". Install Microsoft Edge WebView2 Runtime ${driverMajor}.x to match msedgedriver.`,
+		};
+	}
+	if (driverMajor !== runtimeMajor) {
+		return {
+			compatible: false,
+			driverVersion,
+			runtimeVersion,
+			driverMajor,
+			runtimeMajor,
+			message:
+				`msedgedriver version ${driverVersion} (major ${driverMajor}) does not match installed WebView2 Runtime version ${runtimeVersion} (major ${runtimeMajor}). ` +
+				`Download matching msedgedriver ${runtimeMajor}.x from https://developer.microsoft.com/en-us/microsoft-edge/tools/webdriver/ or set MSEDGEDRIVER_PATH.`,
+		};
+	}
+	return {
+		compatible: true,
+		driverVersion,
+		runtimeVersion,
+		driverMajor,
+		runtimeMajor,
+	};
+}
+
+export function buildPlatformCapabilities(
+	platform: AutomationPlatform,
+	options: {
+		appBinary?: string;
+		appArgs?: string[];
+		debuggerAddress?: string;
+		capabilities?: Record<string, unknown>;
+	},
+): Record<string, unknown> {
+	const capabilities: Record<string, unknown> = { ...(options.capabilities ?? {}) };
+	if (platform === "win32") {
+		if (!capabilities.browserName) {
+			capabilities.browserName = "webview2";
+		}
+		if (!capabilities["ms:edgeOptions"]) {
+			const edgeOpts: Record<string, unknown> = {};
+			if (options.appBinary) {
+				edgeOpts.binary = options.appBinary;
+			}
+			if (options.appArgs && options.appArgs.length > 0) {
+				edgeOpts.args = options.appArgs;
+			}
+			if (options.debuggerAddress) {
+				edgeOpts.debuggerAddress = options.debuggerAddress;
+			}
+			if (Object.keys(edgeOpts).length > 0) {
+				capabilities["ms:edgeOptions"] = edgeOpts;
+			}
+		}
+		return capabilities;
+	}
+	if (platform === "darwin") {
+		if (!capabilities.browserName) {
+			capabilities.browserName = "vulpi-bridge";
+		}
+		if (!capabilities.platformName) {
+			capabilities.platformName = "darwin";
+		}
+		return capabilities;
+	}
+	if (options.appBinary && !capabilities["webkitgtk:browserOptions"]) {
+		capabilities["webkitgtk:browserOptions"] = {
+			binary: options.appBinary,
+			...(options.appArgs ? { args: options.appArgs } : {}),
+		};
+	}
+	return capabilities;
+}
+
 export interface WebKitWebDriverSessionOptions {
-	/** Existing WebDriver URL; when omitted, `WebKitWebDriver` is spawned locally. */
+	/** Target automation platform (`"auto"` detects `process.platform`). */
+	platform?: "auto" | AutomationPlatform;
+	/** Existing WebDriver URL; when omitted, a platform driver/test app is spawned locally. */
 	endpointUrl?: string;
-	/** Path or command for WebKitWebDriver (defaults to `"WebKitWebDriver"`). */
+	/** Path or command for the WebDriver binary (`WebKitWebDriver` on Linux, `msedgedriver` on Windows). */
 	webdriverBinary?: string;
-	/** Extra CLI args for WebKitWebDriver (defaults to `["--port", String(port)]`). */
+	/** Extra CLI args for the spawned driver binary. */
 	webdriverArgs?: string[];
-	/** Port for spawned WebKitWebDriver (allocates an ephemeral free port if omitted). */
+	/** Port for spawned driver or macOS test bridge (allocates an ephemeral free port if omitted). */
 	port?: number;
 	host?: string;
-	/** Optional Vulpi app binary passed via `webkitgtk:browserOptions.binary`. */
+	/** Optional Vulpi app binary (`webkitgtk:browserOptions.binary` on Linux, `ms:edgeOptions.binary` on Windows, spawned with `VULPI_AUTOMATION_PORT` on macOS). */
 	appBinary?: string;
 	appArgs?: string[];
+	/** Optional WebView2 `debuggerAddress` (Windows attach mode). */
+	debuggerAddress?: string;
+	/** Explicit driver version string (used for Windows compatibility check or tests). */
+	driverVersion?: string;
+	/** Explicit WebView2 Runtime version string (used for Windows compatibility check or tests). */
+	runtimeVersion?: string;
+	/** Custom driver version detector (Windows). */
+	detectDriverVersion?: (bin: string) => Promise<string>;
+	/** Custom WebView2 Runtime version detector (Windows). */
+	detectRuntimeVersion?: () => Promise<string>;
+	/** Skip Windows `msedgedriver` / WebView2 Runtime major version check. */
+	skipVersionCheck?: boolean;
 	cwd?: string;
 	env?: Record<string, string | undefined>;
 	capabilities?: Record<string, unknown>;
@@ -347,13 +497,57 @@ export interface WebKitWebDriverSessionOptions {
 	spawnImpl?: typeof spawn;
 }
 
+export type CrossPlatformWebDriverSessionOptions = WebKitWebDriverSessionOptions;
+
 export interface WebDriverSessionHandle {
+	readonly platform: AutomationPlatform;
 	readonly driver: WebDriverAutomationDriver;
 	readonly endpointUrl: string;
 	readonly sessionId: string;
 	readonly env: Record<string, string>;
 	readonly process: ChildProcess | null;
 	stop(): Promise<void>;
+}
+
+function resolveAutomationPlatform(
+	explicit: "auto" | AutomationPlatform | undefined,
+): AutomationPlatform {
+	if (explicit && explicit !== "auto") {
+		return explicit;
+	}
+	if (process.platform === "win32") return "win32";
+	if (process.platform === "darwin") return "darwin";
+	return "linux";
+}
+
+async function defaultDetectEdgeDriverVersion(bin: string): Promise<string> {
+	const { stdout, stderr } = await execFileAsync(bin, ["--version"], { timeout: 5000 });
+	return `${stdout}\n${stderr}`.trim();
+}
+
+async function defaultDetectWebView2RuntimeVersion(): Promise<string> {
+	if (process.env.WEBVIEW2_RUNTIME_VERSION) {
+		return process.env.WEBVIEW2_RUNTIME_VERSION.trim();
+	}
+	const keys = [
+		"HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+		"HKCU\\SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+		"HKLM\\SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+	];
+	for (const key of keys) {
+		try {
+			const { stdout } = await execFileAsync("reg", ["query", key, "/v", "pv"], {
+				timeout: 5000,
+			});
+			const match = /pv\s+REG_SZ\s+([^\r\n]+)/i.exec(stdout);
+			if (match?.[1]) {
+				return match[1].trim();
+			}
+		} catch {
+			// Try next registry hive
+		}
+	}
+	return "";
 }
 
 async function allocateFreePort(host = "127.0.0.1"): Promise<number> {
@@ -375,6 +569,7 @@ async function waitForWebDriverStatus(
 	endpointUrl: string,
 	fetchImpl: typeof fetch,
 	timeoutMs: number,
+	platform: AutomationPlatform,
 	getExitError: () => Error | null,
 ): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
@@ -391,19 +586,31 @@ async function waitForWebDriverStatus(
 		}
 		await new Promise((r) => setTimeout(r, 40));
 	}
+	const label =
+		platform === "win32"
+			? "msedgedriver (WebView2)"
+			: platform === "darwin"
+				? "macOS test bridge driver (ensure the app is a test/debug build or compiled with -d vulpi_allow_automation; release builds strip automation entry points)"
+				: "WebKitWebDriver";
 	throw new VulpiError(
 		"timeout",
-		`WebKitWebDriver did not become ready at ${endpointUrl} within ${timeoutMs}ms: ${String(lastErr ?? "unknown")}`,
+		`${label} did not become ready at ${endpointUrl} within ${timeoutMs}ms: ${String(lastErr ?? "unknown")}`,
 	);
 }
 
 /**
- * Launches (or connects to) `WebKitWebDriver` with `VULPI_WEBVIEW_AUTOMATION=1`
- * and starts an active `WebDriverAutomationDriver` session ready for E2E specs.
+ * Launches (or connects to) the platform automation backend behind one
+ * cross-platform W3C WebDriver JS API:
+ * - Linux: `WebKitWebDriver` (`webkitgtk:browserOptions`)
+ * - Windows: `msedgedriver` in WebView2 mode (`browserName: "webview2"`,
+ *   `ms:edgeOptions`) with automatic driver/runtime major-version checking
+ * - macOS: `vulpi.automation` loopback bridge driver (compiled only into test
+ *   builds; stripped from release builds)
  */
 export async function createWebDriverSession(
 	options: WebKitWebDriverSessionOptions = {},
 ): Promise<WebDriverSessionHandle> {
+	const platform = resolveAutomationPlatform(options.platform);
 	const host = options.host ?? "127.0.0.1";
 	const fetchImpl = options.fetchImpl ?? fetch;
 	const spawnImpl = options.spawnImpl ?? spawn;
@@ -412,15 +619,71 @@ export async function createWebDriverSession(
 		VULPI_WEBVIEW_AUTOMATION: "1",
 	};
 
-	let endpointUrl = options.endpointUrl?.replace(/\/+$/, "");
+	let endpointUrl =
+		options.endpointUrl !== undefined ? stripTrailingSlashes(options.endpointUrl) : undefined;
 	let child: ChildProcess | null = null;
 	let exitError: Error | null = null;
+
+	// Windows WebView2: verify msedgedriver major version matches installed WebView2 Runtime.
+	if (platform === "win32" && !options.skipVersionCheck) {
+		const driverBin =
+			options.webdriverBinary ?? process.env.MSEDGEDRIVER_PATH ?? "msedgedriver.exe";
+		const shouldCheck =
+			!endpointUrl ||
+			options.driverVersion !== undefined ||
+			options.runtimeVersion !== undefined ||
+			options.detectDriverVersion !== undefined ||
+			options.detectRuntimeVersion !== undefined;
+		if (shouldCheck) {
+			const driverVer =
+				options.driverVersion ??
+				(options.detectDriverVersion
+					? await options.detectDriverVersion(driverBin)
+					: await defaultDetectEdgeDriverVersion(driverBin).catch((err) => {
+							throw new VulpiError(
+								"invalid_argument",
+								`Failed to query ${driverBin} --version: ${String(err)}. Install msedgedriver matching your WebView2 Runtime or set MSEDGEDRIVER_PATH.`,
+								{ cause: err },
+							);
+						}));
+			const runtimeVer =
+				options.runtimeVersion ??
+				(options.detectRuntimeVersion
+					? await options.detectRuntimeVersion()
+					: await defaultDetectWebView2RuntimeVersion());
+			if (runtimeVer) {
+				const compat = checkWebView2DriverCompatibility(driverVer, runtimeVer);
+				if (!compat.compatible) {
+					throw new VulpiError("invalid_argument", compat.message!);
+				}
+			}
+		}
+	}
 
 	if (!endpointUrl) {
 		const port = options.port ?? (await allocateFreePort(host));
 		endpointUrl = `http://${host}:${port}`;
-		const bin = options.webdriverBinary ?? "WebKitWebDriver";
-		const args = options.webdriverArgs ?? ["--port", String(port)];
+
+		let bin: string;
+		let args: string[];
+		if (platform === "win32") {
+			bin = options.webdriverBinary ?? process.env.MSEDGEDRIVER_PATH ?? "msedgedriver.exe";
+			args = options.webdriverArgs ?? [`--port=${port}`];
+		} else if (platform === "darwin") {
+			if (!options.appBinary && !options.webdriverBinary) {
+				throw new VulpiError(
+					"invalid_argument",
+					"macOS automation requires either endpointUrl or appBinary (built as a test/debug binary or with -d vulpi_allow_automation; release builds strip automation entry points).",
+				);
+			}
+			webdriverEnv.VULPI_AUTOMATION_PORT = String(port);
+			bin = options.webdriverBinary ?? options.appBinary!;
+			args = options.webdriverArgs ?? options.appArgs ?? [];
+		} else {
+			bin = options.webdriverBinary ?? "WebKitWebDriver";
+			args = options.webdriverArgs ?? ["--port", String(port)];
+		}
+
 		const mergedEnv: Record<string, string | undefined> = {
 			...process.env,
 			...webdriverEnv,
@@ -440,21 +703,24 @@ export async function createWebDriverSession(
 		});
 		child.once("exit", (code, signal) => {
 			if (!exitError) {
+				const hint =
+					platform === "darwin"
+						? " (note: release builds strip automation entry points; rebuild as debug or with -d vulpi_allow_automation)"
+						: "";
 				exitError = new VulpiError(
 					"invalid_response",
-					`${bin} exited before ready (code=${String(code)}, signal=${String(signal)})`,
+					`${bin} exited before ready (code=${String(code)}, signal=${String(signal)})${hint}`,
 				);
 			}
 		});
 	}
 
-	const capabilities: Record<string, unknown> = { ...(options.capabilities ?? {}) };
-	if (options.appBinary && !capabilities["webkitgtk:browserOptions"]) {
-		capabilities["webkitgtk:browserOptions"] = {
-			binary: options.appBinary,
-			...(options.appArgs ? { args: options.appArgs } : {}),
-		};
-	}
+	const capabilities = buildPlatformCapabilities(platform, {
+		appBinary: options.appBinary,
+		appArgs: options.appArgs,
+		debuggerAddress: options.debuggerAddress,
+		capabilities: options.capabilities,
+	});
 
 	const stop = async () => {
 		await driver.close().catch(() => undefined);
@@ -482,9 +748,16 @@ export async function createWebDriverSession(
 	});
 
 	try {
-		await waitForWebDriverStatus(endpointUrl, fetchImpl, startupTimeoutMs, () => exitError);
+		await waitForWebDriverStatus(
+			endpointUrl,
+			fetchImpl,
+			startupTimeoutMs,
+			platform,
+			() => exitError,
+		);
 		const sessionId = await driver.startSession();
 		return {
+			platform,
 			driver,
 			endpointUrl,
 			sessionId,
@@ -496,4 +769,24 @@ export async function createWebDriverSession(
 		await stop();
 		throw err;
 	}
+}
+
+/**
+ * Convenience wrapper for launching a Windows WebView2 session via `msedgedriver`
+ * with driver/runtime version compatibility verification.
+ */
+export async function createWindowsWebView2Session(
+	options: Omit<WebKitWebDriverSessionOptions, "platform"> = {},
+): Promise<WebDriverSessionHandle> {
+	return await createWebDriverSession({ ...options, platform: "win32" });
+}
+
+/**
+ * Convenience wrapper for connecting to or launching a macOS test-only bridge
+ * driver session (stripped from release builds).
+ */
+export async function createMacOSBridgeSession(
+	options: Omit<WebKitWebDriverSessionOptions, "platform"> = {},
+): Promise<WebDriverSessionHandle> {
+	return await createWebDriverSession({ ...options, platform: "darwin" });
 }
