@@ -33,7 +33,7 @@ test("@vulpi-apps/cli and platform packages have zero lifecycle install scripts"
 		.filter((d) => d.isDirectory() && (d.name === "cli" || d.name.startsWith("cli-")))
 		.map((d) => d.name);
 
-	assert.equal(pkgDirs.length, 8);
+	assert.equal(pkgDirs.length, 9);
 	for (const dirName of pkgDirs) {
 		const pkg = JSON.parse(
 			fs.readFileSync(path.join(ROOT, "packages", dirName, "package.json"), "utf8"),
@@ -44,7 +44,7 @@ test("@vulpi-apps/cli and platform packages have zero lifecycle install scripts"
 	}
 });
 
-test("@vulpi-apps/cli optionalDependencies pin the 7 verified targets to workspace version", () => {
+test("@vulpi-apps/cli optionalDependencies pin the 8 verified targets to workspace version", () => {
 	const cliPkg = JSON.parse(
 		fs.readFileSync(path.join(ROOT, "packages", "cli", "package.json"), "utf8"),
 	);
@@ -66,6 +66,7 @@ test("@vulpi-apps/cli optionalDependencies pin the 7 verified targets to workspa
 		"@vulpi-apps/cli-darwin-x64": CLI_VERSION,
 		"@vulpi-apps/cli-darwin-arm64": CLI_VERSION,
 		"@vulpi-apps/cli-win32-x64": CLI_VERSION,
+		"@vulpi-apps/cli-win32-arm64": CLI_VERSION,
 	});
 });
 
@@ -158,14 +159,9 @@ test("resolveTargetSpec maps all 8 supported platforms and rejects unsupported o
 		resolveTargetSpec({ platform: "win32", arch: "x64", libc: null }).packageName,
 		"@vulpi-apps/cli-win32-x64",
 	);
-
-	assert.throws(
-		() => resolveTargetSpec({ platform: "win32", arch: "arm64", libc: null }),
-		(err) =>
-			err instanceof CliResolutionError &&
-			err.code === "UNSUPPORTED_PLATFORM" &&
-			err.message.includes("Windows ARM64") &&
-			err.message.includes("VULPI_CLI_BINARY"),
+	assert.equal(
+		resolveTargetSpec({ platform: "win32", arch: "arm64", libc: null }).packageName,
+		"@vulpi-apps/cli-win32-arm64",
 	);
 
 	assert.throws(
@@ -436,7 +432,7 @@ test("@vulpi-apps/cli bundles and exports all 4 Draft 2020-12 JSON Schemas", asy
 
 test("bump-version.mjs enforces alignment and atomically bumps manifests + lockfile", () => {
 	const checkLive = bumpWorkspaceVersion(null, { rootDir: ROOT, checkOnly: true });
-	assert.equal(checkLive.packagesCount, 46);
+	assert.equal(checkLive.packagesCount, 47);
 	assert.equal(checkLive.changedFiles.length, 0);
 	assert.equal(normalizeVersion("v1.2.3-rc.1"), "1.2.3-rc.1");
 	assert.throws(() => normalizeVersion("not-a-semver"), /Invalid SemVer/);
@@ -582,7 +578,11 @@ test("@vulpi-apps/cli exports mobile targets/formats and synced mobile config sc
 		"linux-arm64",
 		"darwin-x86_64",
 		"darwin-arm64",
+		"macos-universal",
+		"darwin-universal",
+		"universal-apple-darwin",
 		"windows-x86_64",
+		"windows-arm64",
 		"android",
 		"ios",
 		"ios-sim",
@@ -611,7 +611,11 @@ test("@vulpi-apps/cli exports mobile targets/formats and synced mobile config sc
 			"linux-arm64",
 			"darwin-x86_64",
 			"darwin-arm64",
+			"macos-universal",
+			"darwin-universal",
+			"universal-apple-darwin",
 			"windows-x86_64",
+			"windows-arm64",
 			"android",
 			"ios",
 			"ios-sim",

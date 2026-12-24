@@ -44,7 +44,31 @@ export const TARGET_SPECS = Object.freeze({
 		format: "pe",
 		releaseAsset: (tag) => `vulpi-cli-${tag}-windows-x86_64.zip`,
 	},
+	"win32-arm64": {
+		binaryName: "vulpi.exe",
+		format: "pe",
+		optionalBefore: "0.24.0",
+		releaseAsset: (tag) => `vulpi-cli-${tag}-windows-arm64.zip`,
+	},
 });
+
+function compareSemverTag(tag, minVersion) {
+	const parse = (v) =>
+		String(v)
+			.trim()
+			.replace(/^v/, "")
+			.split("-")[0]
+			.split(".")
+			.map((n) => Number.parseInt(n, 10) || 0);
+	const a = parse(tag);
+	const b = parse(minVersion);
+	for (let i = 0; i < 3; i += 1) {
+		if ((a[i] ?? 0) !== (b[i] ?? 0)) {
+			return (a[i] ?? 0) - (b[i] ?? 0);
+		}
+	}
+	return 0;
+}
 
 export function parseSha256Sums(content) {
 	const sums = new Map();
@@ -284,8 +308,10 @@ export async function stageFromRelease(tagOrMode, options = {}) {
 		for (const [slug, spec] of Object.entries(TARGET_SPECS)) {
 			const assetName = spec.releaseAsset(tag);
 			const expectedArchiveSha = sumsMap.get(assetName);
+			const isOptionalForTag =
+				Boolean(spec.optionalBefore) && compareSemverTag(tag, spec.optionalBefore) < 0;
 			if (!expectedArchiveSha) {
-				if (options.strictAll) {
+				if (options.strictAll && !isOptionalForTag) {
 					throw new Error(`SHA256SUMS in ${repo}@${tag} missing entry for ${assetName}`);
 				}
 				continue;

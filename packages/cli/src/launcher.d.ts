@@ -13,7 +13,11 @@ export type VulpiBuildTarget =
 	| "linux-arm64"
 	| "darwin-x86_64"
 	| "darwin-arm64"
+	| "macos-universal"
+	| "darwin-universal"
+	| "universal-apple-darwin"
 	| "windows-x86_64"
+	| "windows-arm64"
 	| VulpiMobileTarget;
 
 export type VulpiMobileBundleFormat = "apk" | "aab" | "ios-app" | "ipa";

@@ -116,6 +116,7 @@ jobs:
             "vulpi-apps-cli-darwin-x64-${ver}.tgz"
             "vulpi-apps-cli-darwin-arm64-${ver}.tgz"
             "vulpi-apps-cli-win32-x64-${ver}.tgz"
+            "vulpi-apps-cli-win32-arm64-${ver}.tgz"
             "vulpi-apps-api-${ver}.tgz"
             "vulpi-apps-window-${ver}.tgz"
             "vulpi-apps-vite-plugin-${ver}.tgz"

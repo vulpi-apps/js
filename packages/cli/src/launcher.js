@@ -18,7 +18,11 @@ export const VULPI_BUILD_TARGETS = Object.freeze([
 	"linux-arm64",
 	"darwin-x86_64",
 	"darwin-arm64",
+	"macos-universal",
+	"darwin-universal",
+	"universal-apple-darwin",
 	"windows-x86_64",
+	"windows-arm64",
 	"android",
 	"ios",
 	"ios-sim",
@@ -99,6 +103,12 @@ export const TARGET_MAP = Object.freeze({
 	"win32:x64": {
 		packageName: "@vulpi-apps/cli-win32-x64",
 		slug: "win32-x64",
+		binaryName: "vulpi.exe",
+		binaryRelPath: "bin/vulpi.exe",
+	},
+	"win32:arm64": {
+		packageName: "@vulpi-apps/cli-win32-arm64",
+		slug: "win32-arm64",
 		binaryName: "vulpi.exe",
 		binaryRelPath: "bin/vulpi.exe",
 	},
@@ -214,14 +224,9 @@ export function resolveTargetSpec(options = {}) {
 	const target = TARGET_MAP[key];
 	if (!target) {
 		const supported = Object.keys(TARGET_MAP).join(", ");
-		const winArm64Note =
-			platform === "win32" && arch === "arm64"
-				? `Windows ARM64 (win32:arm64) does not yet ship a prebuilt native binary in @vulpi-apps/cli ${CLI_VERSION}. ` +
-					`Run via x64 emulation, build vulpi from source for Windows ARM64, or set VULPI_CLI_BINARY=/path/to/vulpi.exe. `
-				: "";
 		throw new CliResolutionError(
 			"UNSUPPORTED_PLATFORM",
-			`${winArm64Note}Unsupported platform "${key}" for @vulpi-apps/cli. Supported targets: ${supported}. ` +
+			`Unsupported platform "${key}" for @vulpi-apps/cli. Supported targets: ${supported}. ` +
 				`If you built the native vulpi binary yourself, set VULPI_CLI_BINARY=/path/to/vulpi.`,
 		);
 	}

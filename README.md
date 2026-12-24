@@ -52,6 +52,7 @@ Zero-postinstall CLI distribution, canonical TypeScript runtime SDK, Vite plugin
 | [`@vulpi-apps/cli-darwin-x64`](packages/cli-darwin-x64/README.md)             | Internal prebuilt native macOS x64 binary                                                                                                                                                      |
 | [`@vulpi-apps/cli-darwin-arm64`](packages/cli-darwin-arm64/README.md)         | Internal prebuilt native macOS arm64 binary                                                                                                                                                    |
 | [`@vulpi-apps/cli-win32-x64`](packages/cli-win32-x64/README.md)               | Internal prebuilt native Windows x64 binary                                                                                                                                                    |
+| [`@vulpi-apps/cli-win32-arm64`](packages/cli-win32-arm64/README.md)           | Internal prebuilt native Windows arm64 binary                                                                                                                                                  |
 
 ### Core Runtime & Tooling
 
