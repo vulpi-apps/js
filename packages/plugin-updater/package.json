@@ -1,0 +1,36 @@
+{
+  "name": "@vulpi-apps/plugin-updater",
+  "version": "0.22.3",
+  "description": "Typed TypeScript IPC client for Vulpi signed in-app updater (Ed25519 manifest verification, progress, cancel, install, rollback confirmation)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@vulpi-apps/api": "0.22.3"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vulpi-apps/js.git",
+    "directory": "packages/plugin-updater"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

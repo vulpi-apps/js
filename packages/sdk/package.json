@@ -106,6 +106,22 @@
     "./push": {
       "types": "./dist/push.d.ts",
       "import": "./dist/push.js"
+    },
+    "./updater": {
+      "types": "./dist/updater.d.ts",
+      "import": "./dist/updater.js"
+    },
+    "./tray": {
+      "types": "./dist/tray.d.ts",
+      "import": "./dist/tray.js"
+    },
+    "./deep-link": {
+      "types": "./dist/deep-link.d.ts",
+      "import": "./dist/deep-link.js"
+    },
+    "./single-instance": {
+      "types": "./dist/single-instance.d.ts",
+      "import": "./dist/single-instance.js"
     }
   },
   "files": [
@@ -116,6 +132,7 @@
   "dependencies": {
     "@vulpi-apps/api": "0.22.3",
     "@vulpi-apps/plugin-connectivity": "0.22.3",
+    "@vulpi-apps/plugin-deep-link": "0.22.3",
     "@vulpi-apps/plugin-dialog": "0.22.3",
     "@vulpi-apps/plugin-fs": "0.22.3",
     "@vulpi-apps/plugin-http": "0.22.3",
@@ -128,7 +145,10 @@
     "@vulpi-apps/plugin-os": "0.22.3",
     "@vulpi-apps/plugin-power": "0.22.3",
     "@vulpi-apps/plugin-sidecar": "0.22.3",
+    "@vulpi-apps/plugin-single-instance": "0.22.3",
     "@vulpi-apps/plugin-storage": "0.22.3",
+    "@vulpi-apps/plugin-tray": "0.22.3",
+    "@vulpi-apps/plugin-updater": "0.22.3",
     "@vulpi-apps/test": "0.22.3",
     "@vulpi-apps/window": "0.22.3"
   },

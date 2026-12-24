@@ -19,7 +19,11 @@
     { "path": "../plugin-os" },
     { "path": "../plugin-power" },
     { "path": "../plugin-sidecar" },
+    { "path": "../plugin-single-instance" },
     { "path": "../plugin-storage" },
+    { "path": "../plugin-tray" },
+    { "path": "../plugin-updater" },
+    { "path": "../plugin-deep-link" },
     { "path": "../test" },
     { "path": "../window" }
   ],

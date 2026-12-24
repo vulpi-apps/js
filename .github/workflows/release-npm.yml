@@ -146,6 +146,10 @@ jobs:
             "vulpi-apps-plugin-geolocation-${ver}.tgz"
             "vulpi-apps-plugin-keyboard-${ver}.tgz"
             "vulpi-apps-plugin-camera-${ver}.tgz"
+            "vulpi-apps-plugin-updater-${ver}.tgz"
+            "vulpi-apps-plugin-tray-${ver}.tgz"
+            "vulpi-apps-plugin-deep-link-${ver}.tgz"
+            "vulpi-apps-plugin-single-instance-${ver}.tgz"
             "vulpi-apps-sdk-${ver}.tgz"
           )
           registry_base="https://registry.npmjs.org"
