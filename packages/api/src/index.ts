@@ -44,9 +44,9 @@ export interface InvokeOptions {
 
 export type BinaryInvokeOptions = InvokeOptions & { mimeType?: string };
 
-export interface NativeChannelHandlers<TPayload = unknown> {
+export interface NativeChannelHandlers<TPayload = unknown, TEnd = unknown> {
 	onData?: (payload: TPayload) => void;
-	onEnd?: (payload?: unknown) => void;
+	onEnd?: (payload?: TEnd) => void;
 	onError?: (error: unknown) => void;
 }
 
@@ -304,6 +304,123 @@ function isIpcBinUrl(value: string): boolean {
 	);
 }
 
+function parseExpectedContentLength(headers?: Headers | null): number | null {
+	if (!headers || typeof headers.get !== "function") {
+		return null;
+	}
+	const encoding = headers.get("content-encoding")?.trim().toLowerCase() ?? "";
+	if (encoding.length > 0 && encoding !== "identity") {
+		return null;
+	}
+	const raw = headers.get("content-length")?.trim() ?? "";
+	if (!/^\d+$/.test(raw)) {
+		return null;
+	}
+	const parsed = Number(raw);
+	if (!Number.isSafeInteger(parsed) || parsed < 0) {
+		return null;
+	}
+	return parsed;
+}
+
+/**
+ * Reads a `Response` body as a `Uint8Array` using `response.body.getReader()`
+ * to avoid WebKitGTK's quadratic `response.arrayBuffer()` reallocation on large
+ * custom-scheme responses. Preallocates a single buffer when `Content-Length`
+ * is present, falls back to chunk aggregation when absent, and reports short
+ * responses as `VulpiError("invalid_response")`.
+ */
+export async function readResponseBytes(
+	response: Response,
+	caller = "readResponseBytes",
+): Promise<Uint8Array> {
+	const expectedLength = parseExpectedContentLength(response.headers);
+	const body = response.body;
+	if (!body || typeof body.getReader !== "function") {
+		const bytes = new Uint8Array(await response.arrayBuffer());
+		if (expectedLength !== null && bytes.byteLength < expectedLength) {
+			throw new VulpiError(
+				"invalid_response",
+				`${caller}: short binary response (expected ${expectedLength} bytes, got ${bytes.byteLength})`,
+			);
+		}
+		return bytes;
+	}
+
+	const reader = body.getReader();
+	try {
+		if (expectedLength !== null) {
+			let out = new Uint8Array(expectedLength);
+			let offset = 0;
+			while (true) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				if (!value || value.byteLength === 0) continue;
+				const chunk =
+					value instanceof Uint8Array
+						? value
+						: new Uint8Array(
+								(value as ArrayBufferView).buffer,
+								(value as ArrayBufferView).byteOffset,
+								(value as ArrayBufferView).byteLength,
+							);
+				if (offset + chunk.byteLength > out.byteLength) {
+					const nextCap = Math.max(out.byteLength * 2, offset + chunk.byteLength, 1);
+					const grown = new Uint8Array(nextCap);
+					grown.set(out.subarray(0, offset), 0);
+					out = grown;
+				}
+				out.set(chunk, offset);
+				offset += chunk.byteLength;
+			}
+			if (offset < expectedLength) {
+				throw new VulpiError(
+					"invalid_response",
+					`${caller}: short binary response (expected ${expectedLength} bytes, got ${offset})`,
+				);
+			}
+			return offset === out.byteLength ? out : out.subarray(0, offset);
+		}
+
+		const chunks: Uint8Array[] = [];
+		let totalBytes = 0;
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (!value || value.byteLength === 0) continue;
+			const chunk =
+				value instanceof Uint8Array
+					? value
+					: new Uint8Array(
+							(value as ArrayBufferView).buffer,
+							(value as ArrayBufferView).byteOffset,
+							(value as ArrayBufferView).byteLength,
+						);
+			chunks.push(chunk);
+			totalBytes += chunk.byteLength;
+		}
+		if (chunks.length === 0) {
+			return new Uint8Array(0);
+		}
+		if (chunks.length === 1) {
+			return chunks[0]!;
+		}
+		const out = new Uint8Array(totalBytes);
+		let offset = 0;
+		for (const chunk of chunks) {
+			out.set(chunk, offset);
+			offset += chunk.byteLength;
+		}
+		return out;
+	} finally {
+		try {
+			reader.releaseLock();
+		} catch {
+			// Ignore lock release errors if stream errored or was already unlocked
+		}
+	}
+}
+
 async function fetchBinaryResource(url: string): Promise<Uint8Array> {
 	const fetchFn = (globalThis as unknown as { fetch?: typeof fetch }).fetch;
 	if (typeof fetchFn !== "function") {
@@ -322,7 +439,7 @@ async function fetchBinaryResource(url: string): Promise<Uint8Array> {
 			`failed to fetch binary IPC URL "${url}": HTTP ${res.status}`,
 		);
 	}
-	return new Uint8Array(await res.arrayBuffer());
+	return readResponseBytes(res, `fetchBinaryResource("${url}")`);
 }
 
 function extractBinaryUri(obj: Record<string, unknown>, includeGenericUrl: boolean): string | undefined {
@@ -852,10 +969,16 @@ async function tryInvokeBinaryViaProtocol(
 				const rawText = await res.text();
 				return { handled: true, value: await normalizeBinaryResponse(rawText, options) };
 			}
-			return { handled: true, value: new Uint8Array(await res.arrayBuffer()) };
+			return {
+				handled: true,
+				value: await readResponseBytes(res, `invokeBinary("${command}")`),
+			};
 		}
 		if (contentType.includes("application/octet-stream")) {
-			return { handled: true, value: new Uint8Array(await res.arrayBuffer()) };
+			return {
+				handled: true,
+				value: await readResponseBytes(res, `invokeBinary("${command}")`),
+			};
 		}
 		const rawText = await res.text();
 		return { handled: true, value: await normalizeBinaryResponse(rawText, options) };
@@ -1082,6 +1205,53 @@ export async function emit(event: string, payload?: unknown): Promise<void> {
 	await bridge.emit(event, payload);
 }
 
+export interface NativeEmitResult {
+	ok: boolean;
+	delivered: number;
+}
+
+/**
+ * Emits a capability-gated page event to native V listeners and optionally
+ * to a target window (or all other windows when `targetWindow` is omitted).
+ */
+export async function emitNative(
+	event: string,
+	payload?: unknown,
+	targetWindow?: string,
+): Promise<NativeEmitResult> {
+	if (typeof event !== "string" || event.length === 0) {
+		throw new VulpiError("invalid_argument", "emitNative: event must be a non-empty string");
+	}
+	const raw = await invoke<unknown>(
+		"event.emit",
+		JSON.stringify({
+			event,
+			...(payload !== undefined ? { payload } : {}),
+			...(targetWindow ? { target_window: targetWindow } : {}),
+		}),
+	);
+	const parsed = parseJsonResponse<Partial<NativeEmitResult>>(raw, "event.emit");
+	return {
+		ok: Boolean(parsed.ok ?? true),
+		delivered: typeof parsed.delivered === "number" ? parsed.delivered : 0,
+	};
+}
+
+/**
+ * Emits a capability-gated page event targeted at a specific window label
+ * (and observed by native V listeners).
+ */
+export async function emitTo(
+	targetWindow: string,
+	event: string,
+	payload?: unknown,
+): Promise<NativeEmitResult> {
+	if (typeof targetWindow !== "string" || targetWindow.length === 0) {
+		throw new VulpiError("invalid_argument", "emitTo: targetWindow must be a non-empty string");
+	}
+	return emitNative(event, payload, targetWindow);
+}
+
 export const DEFAULT_CHANNEL_WINDOW = 64;
 
 export type ChannelEventKind = "data" | "bytes" | "end" | "error" | "ack";
@@ -1095,7 +1265,7 @@ export interface ChannelFrame<TPayload = unknown> {
 	credits?: number;
 }
 
-export interface ChannelOptions<TPayload = unknown> {
+export interface ChannelOptions<TPayload = unknown, TEnd = unknown> {
 	/** Enable `channel:<id>:{data,end,error}` stream protocol mode. */
 	stream?: boolean;
 	/** Initial backpressure credit window size (default 64). */
@@ -1107,7 +1277,7 @@ export interface ChannelOptions<TPayload = unknown> {
 	/** Cancel stream and close channel when aborted. */
 	signal?: AbortSignal;
 	onData?: (payload: TPayload, frame?: ChannelFrame<TPayload>) => void;
-	onEnd?: () => void;
+	onEnd?: (payload?: TEnd, frame?: ChannelFrame<TEnd>) => void;
 	onError?: (err: Error) => void;
 }
 
@@ -1211,6 +1381,66 @@ function unwrapChannelPayload<TPayload>(raw: unknown): {
 	return { payload: value as TPayload };
 }
 
+function unwrapChannelEndPayload<TEnd>(raw: unknown): {
+	payload: TEnd | undefined;
+	frame?: ChannelFrame<TEnd>;
+} {
+	if (raw === undefined) {
+		return { payload: undefined };
+	}
+	let value: unknown = raw;
+	if (typeof raw === "string") {
+		const trimmed = raw.trim();
+		if (trimmed.length === 0) {
+			return { payload: undefined };
+		}
+		if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+			try {
+				const parsed = JSON.parse(trimmed) as unknown;
+				if (
+					parsed !== null &&
+					typeof parsed === "object" &&
+					!Array.isArray(parsed) &&
+					("kind" in parsed ||
+						"channel_id" in parsed ||
+						("seq" in parsed && ("payload" in parsed || "data" in parsed)))
+				) {
+					value = parsed;
+				}
+			} catch {
+				return { payload: raw as TEnd };
+			}
+		}
+	}
+	if (
+		value !== null &&
+		typeof value === "object" &&
+		!Array.isArray(value) &&
+		("kind" in value || "channel_id" in value || "seq" in value)
+	) {
+		const obj = value as Record<string, unknown>;
+		const frame = value as ChannelFrame<TEnd>;
+		if ("payload" in obj) {
+			return {
+				payload:
+					obj.payload === undefined || obj.payload === ""
+						? undefined
+						: (obj.payload as TEnd),
+				frame,
+			};
+		}
+		if ("data" in obj) {
+			return {
+				payload:
+					obj.data === undefined || obj.data === "" ? undefined : (obj.data as TEnd),
+				frame,
+			};
+		}
+		return { payload: undefined, frame };
+	}
+	return { payload: value as TEnd };
+}
+
 function surfaceUnhandledChannelError(err: Error): void {
 	queueMicrotask(() => {
 		const report = (globalThis as unknown as { reportError?: (e: unknown) => void }).reportError;
@@ -1229,11 +1459,12 @@ function surfaceUnhandledChannelError(err: Error): void {
  *   with `onmessage` and idempotent `close()`.
  * - Stream mode (`createStreamChannel(id, opts)` or `new Channel(id, { stream: true, ... })`):
  *   subscribes to `channel:<id>:{data,end,error}`, tracks credit window + `ack()`,
- *   supports `AbortSignal` cancellation (`ipc.cancel`), and async iteration.
+ *   preserves end-frame payloads, supports `AbortSignal` cancellation (`ipc.cancel`),
+ *   and async iteration.
  */
-export class Channel<TPayload = unknown> {
+export class Channel<TPayload = unknown, TEnd = unknown> {
 	onmessage: VulpiHandler<TPayload> | null = null;
-	onend: (() => void) | null = null;
+	onend: ((payload?: TEnd, frame?: ChannelFrame<TEnd>) => void) | null = null;
 	onerror: ((error: Error) => void) | null = null;
 
 	readonly event: string;
@@ -1253,12 +1484,16 @@ export class Channel<TPayload = unknown> {
 	#abortListener?: () => void;
 	#queue: TPayload[] = [];
 	#waiters: Array<{
-		resolve: (res: IteratorResult<TPayload>) => void;
+		resolve: (res: IteratorResult<TPayload, TEnd | undefined>) => void;
 		reject: (err: unknown) => void;
 	}> = [];
 	#terminalError: Error | null = null;
+	#endPayload: TEnd | undefined = undefined;
+	#resultPromise: Promise<TEnd | undefined> | null = null;
+	#resultResolve?: (value: TEnd | undefined) => void;
+	#resultReject?: (err: unknown) => void;
 
-	constructor(eventOrId: string, options: ChannelOptions<TPayload> = {}) {
+	constructor(eventOrId: string, options: ChannelOptions<TPayload, TEnd> = {}) {
 		if (typeof eventOrId !== "string" || eventOrId.length === 0) {
 			throw new VulpiError("invalid_argument", "Channel: event must be a non-empty string");
 		}
@@ -1318,9 +1553,10 @@ export class Channel<TPayload = unknown> {
 				}),
 			);
 			this.#unsubscribes.push(
-				listen<unknown>(`channel:${this.id}:end`, () => {
+				listen<unknown>(`channel:${this.id}:end`, (raw) => {
 					if (this.#closed) return;
-					this.#finish(null);
+					const { payload, frame } = unwrapChannelEndPayload<TEnd>(raw);
+					this.#finish(null, payload, frame);
 				}),
 			);
 			this.#unsubscribes.push(
@@ -1393,6 +1629,30 @@ export class Channel<TPayload = unknown> {
 		return this.#terminalError;
 	}
 
+	get endPayload(): TEnd | undefined {
+		return this.#endPayload;
+	}
+
+	/**
+	 * Lazily allocated promise resolving to the terminal end-frame payload
+	 * when the channel ends cleanly, or rejecting on channel error/abort.
+	 */
+	get result(): Promise<TEnd | undefined> {
+		if (!this.#resultPromise) {
+			if (this.#closed) {
+				this.#resultPromise = this.#terminalError
+					? Promise.reject(this.#terminalError)
+					: Promise.resolve(this.#endPayload);
+			} else {
+				this.#resultPromise = new Promise<TEnd | undefined>((resolve, reject) => {
+					this.#resultResolve = resolve;
+					this.#resultReject = reject;
+				});
+			}
+		}
+		return this.#resultPromise;
+	}
+
 	get availableCredits(): number {
 		return this.#credits;
 	}
@@ -1439,22 +1699,29 @@ export class Channel<TPayload = unknown> {
 		}
 	}
 
-	#finish(err: Error | null): void {
+	#finish(err: Error | null, endPayload?: TEnd, endFrame?: ChannelFrame<TEnd>): void {
 		if (this.#closed) return;
 		this.#closed = true;
 		this.#terminalError = err;
+		this.#endPayload = endPayload;
 		this.#cleanupSubscriptions();
 		if (err) {
 			this.onerror?.(err);
+			this.#resultReject?.(err);
+			this.#resultResolve = undefined;
+			this.#resultReject = undefined;
 			while (this.#waiters.length > 0) {
 				const waiter = this.#waiters.shift()!;
 				waiter.reject(err);
 			}
 		} else {
-			this.onend?.();
+			this.onend?.(endPayload, endFrame);
+			this.#resultResolve?.(endPayload);
+			this.#resultResolve = undefined;
+			this.#resultReject = undefined;
 			while (this.#waiters.length > 0) {
 				const waiter = this.#waiters.shift()!;
-				waiter.resolve({ value: undefined as unknown as TPayload, done: true });
+				waiter.resolve({ value: endPayload, done: true });
 			}
 		}
 	}
@@ -1486,24 +1753,23 @@ export class Channel<TPayload = unknown> {
 			kind: "ack",
 			credits,
 		};
-		if (typeof bridge.emit === "function") {
-			await bridge.emit(frame.event, frame);
-		} else {
-			await bridge.invoke("ipc.channel_ack", JSON.stringify(frame));
-		}
+		await bridge.invoke("ipc.channel_ack", JSON.stringify(frame));
 	}
 
 	close(): void {
 		if (this.#closed) return;
 		this.#closed = true;
 		this.#cleanupSubscriptions();
+		this.#resultResolve?.(this.#endPayload);
+		this.#resultResolve = undefined;
+		this.#resultReject = undefined;
 		while (this.#waiters.length > 0) {
 			const waiter = this.#waiters.shift()!;
-			waiter.resolve({ value: undefined as unknown as TPayload, done: true });
+			waiter.resolve({ value: this.#endPayload, done: true });
 		}
 	}
 
-	async *[Symbol.asyncIterator](): AsyncGenerator<TPayload, void, undefined> {
+	async *[Symbol.asyncIterator](): AsyncGenerator<TPayload, TEnd | undefined, undefined> {
 		this.#hasAsyncConsumer = true;
 		try {
 			while (true) {
@@ -1515,12 +1781,14 @@ export class Channel<TPayload = unknown> {
 					throw this.#terminalError;
 				}
 				if (this.#closed) {
-					return;
+					return this.#endPayload;
 				}
-				const next = await new Promise<IteratorResult<TPayload>>((resolve, reject) => {
-					this.#waiters.push({ resolve, reject });
-				});
-				if (next.done) return;
+				const next = await new Promise<IteratorResult<TPayload, TEnd | undefined>>(
+					(resolve, reject) => {
+						this.#waiters.push({ resolve, reject });
+					},
+				);
+				if (next.done) return next.value;
 				yield next.value;
 			}
 		} finally {
@@ -1529,18 +1797,18 @@ export class Channel<TPayload = unknown> {
 	}
 }
 
-export function createChannel<TPayload = unknown>(
+export function createChannel<TPayload = unknown, TEnd = unknown>(
 	eventOrId: string,
-	options?: ChannelOptions<TPayload>,
-): Channel<TPayload> {
-	return new Channel<TPayload>(eventOrId, options);
+	options?: ChannelOptions<TPayload, TEnd>,
+): Channel<TPayload, TEnd> {
+	return new Channel<TPayload, TEnd>(eventOrId, options);
 }
 
-export function createStreamChannel<TPayload = unknown>(
+export function createStreamChannel<TPayload = unknown, TEnd = unknown>(
 	id: string,
-	options: Omit<ChannelOptions<TPayload>, "stream"> = {},
-): Channel<TPayload> {
-	return new Channel<TPayload>(id, { ...options, stream: true });
+	options: Omit<ChannelOptions<TPayload, TEnd>, "stream"> = {},
+): Channel<TPayload, TEnd> {
+	return new Channel<TPayload, TEnd>(id, { ...options, stream: true });
 }
 
 export * from "./window.js";
@@ -1651,6 +1919,42 @@ export async function getRendererCapabilities(): Promise<RendererCapabilities> {
 	return parseJsonResponse<RendererCapabilities>(raw, "app.renderer_capabilities");
 }
 
+export interface ConfinementCapabilities {
+	os?: string;
+	landlock_fs?: boolean;
+	seccomp_net?: boolean;
+	app_sandbox?: boolean;
+	job_object?: boolean;
+	rlimit_nproc?: boolean;
+	rlimit_as?: boolean;
+	[key: string]: unknown;
+}
+
+export interface ProcessInfo {
+	pid: number;
+	ppid?: number;
+	uptime_ms?: number;
+	executable?: string;
+	rss_bytes?: number;
+	[key: string]: unknown;
+}
+
+export async function getConfinementCapabilities(): Promise<ConfinementCapabilities> {
+	const raw = await invoke<unknown>("confinement.capabilities");
+	return parseJsonResponse<ConfinementCapabilities>(raw, "confinement.capabilities");
+}
+
+export const confinement = {
+	capabilities: getConfinementCapabilities,
+} as const;
+
+export type ConfinementClient = typeof confinement;
+
+export async function getProcessInfo(): Promise<ProcessInfo> {
+	const raw = await invoke<unknown>("process.info");
+	return parseJsonResponse<ProcessInfo>(raw, "process.info");
+}
+
 export const app = {
 	async info(): Promise<AppInfo> {
 		const raw = await invoke<unknown>("app.info");
@@ -1659,6 +1963,8 @@ export const app = {
 	capabilities: discoverCapabilities,
 	hasCapability,
 	rendererCapabilities: getRendererCapabilities,
+	confinementCapabilities: getConfinementCapabilities,
+	processInfo: getProcessInfo,
 	getCurrentWindow,
 } as const;
 

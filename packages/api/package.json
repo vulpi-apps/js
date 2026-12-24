@@ -54,6 +54,7 @@
   },
   "files": [
     "dist",
+    "commands.json",
     "README.md",
     "LICENSE"
   ],

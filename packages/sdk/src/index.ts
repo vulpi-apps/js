@@ -55,13 +55,14 @@ export {
 	storageSet,
 	type StorageClient,
 } from "@vulpi-apps/plugin-storage";
-export { i18n, i18nLocale, type I18nClient, type LocaleInfo } from "@vulpi-apps/plugin-i18n";
+export { i18n, i18nLocale, i18nNative, type I18nClient, type LocaleInfo } from "@vulpi-apps/plugin-i18n";
 export {
 	cancelHttpStream,
 	downloadFile,
 	http,
 	httpGet,
 	httpRequest,
+	httpRequestV2,
 	streamHttp,
 	type HttpBody,
 	type HttpClient,
