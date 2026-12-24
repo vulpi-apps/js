@@ -1,4 +1,13 @@
-import { emit, invoke, listen, VulpiError, type Unsubscribe, type VulpiHandler } from "./index.js";
+import {
+	emit,
+	emitTo,
+	invoke,
+	listen,
+	VulpiError,
+	type NativeEmitResult,
+	type Unsubscribe,
+	type VulpiHandler,
+} from "./index.js";
 import { setStatusBar, type StatusBarOptions } from "./mobile.js";
 
 export interface WindowSize {
@@ -80,6 +89,55 @@ export interface WindowOptions {
 	windowId?: number;
 }
 
+export interface WindowSummary {
+	windowId: number;
+	label: string;
+	title: string;
+	url: string;
+	visible: boolean;
+	parentId: number;
+	parentLabel: string;
+}
+
+export interface WindowIconInput {
+	path?: string;
+	rgba?: Uint8Array | number[];
+	rgbaBase64?: string;
+	width?: number;
+	height?: number;
+}
+
+export interface CreateWindowOptions {
+	label: string;
+	title?: string;
+	url?: string;
+	width?: number;
+	height?: number;
+	x?: number;
+	y?: number;
+	center?: boolean;
+	minWidth?: number;
+	minHeight?: number;
+	maxWidth?: number;
+	maxHeight?: number;
+	resizable?: boolean;
+	visible?: boolean;
+	decorations?: boolean;
+	frameless?: boolean;
+	transparent?: boolean;
+	alwaysOnTop?: boolean;
+	alwaysOnBottom?: boolean;
+	maximized?: boolean;
+	fullscreen?: boolean;
+	focused?: boolean;
+	closable?: boolean;
+	minimizable?: boolean;
+	maximizable?: boolean;
+	customTitlebar?: boolean;
+	parent?: string;
+	parentId?: number;
+}
+
 export interface WindowHandle {
 	readonly label: string;
 	readonly windowId: number;
@@ -111,6 +169,19 @@ export interface WindowHandle {
 	isVisible(): Promise<boolean>;
 	isFullscreen(): Promise<boolean>;
 	setFullscreen(fullscreen: boolean): Promise<void>;
+	setDecorations(decorations: boolean): Promise<void>;
+	setAlwaysOnTop(alwaysOnTop: boolean): Promise<void>;
+	setAlwaysOnBottom(alwaysOnBottom: boolean): Promise<void>;
+	setResizable(resizable: boolean): Promise<void>;
+	setClosable(closable: boolean): Promise<void>;
+	setMinimizable(minimizable: boolean): Promise<void>;
+	setMaximizable(maximizable: boolean): Promise<void>;
+	setMinSize(size: WindowSize | null): Promise<void>;
+	setMinSize(width: number, height: number): Promise<void>;
+	setMaxSize(size: WindowSize | null): Promise<void>;
+	setMaxSize(width: number, height: number): Promise<void>;
+	setIcon(icon: WindowIconInput): Promise<void>;
+	center(): Promise<void>;
 	innerSize(): Promise<WindowSize>;
 	outerSize(): Promise<WindowSize>;
 	minSize(): Promise<WindowSize>;
@@ -127,6 +198,7 @@ export interface WindowHandle {
 	onResized(handler: VulpiHandler<WindowSize>): Unsubscribe;
 	onDragDropEvent(handler: VulpiHandler<DragDropEvent>): Unsubscribe;
 	emit(event: string, payload?: unknown): Promise<void>;
+	emitTo(event: string, payload?: unknown): Promise<NativeEmitResult>;
 }
 
 function parseBool(raw: unknown, caller: string): boolean {
@@ -160,6 +232,72 @@ function parseJson<T>(raw: unknown, caller: string): T {
 		return raw as T;
 	}
 	throw new VulpiError("invalid_response", `${caller}: unexpected non-JSON response`, { cause: raw });
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+	let binary = "";
+	for (let i = 0; i < bytes.length; i += 1) {
+		binary += String.fromCharCode(bytes[i] ?? 0);
+	}
+	return btoa(binary);
+}
+
+function normalizeWindowSummary(raw: unknown, caller: string): WindowSummary {
+	const obj = parseJson<Record<string, unknown>>(raw, caller);
+	const windowId =
+		typeof obj.window_id === "number"
+			? obj.window_id
+			: typeof obj.windowId === "number"
+				? obj.windowId
+				: Number(obj.window_id ?? obj.windowId ?? 0);
+	const parentId =
+		typeof obj.parent_id === "number"
+			? obj.parent_id
+			: typeof obj.parentId === "number"
+				? obj.parentId
+				: Number(obj.parent_id ?? obj.parentId ?? 0);
+	return {
+		windowId,
+		label: typeof obj.label === "string" ? obj.label : String(obj.label ?? "main"),
+		title: typeof obj.title === "string" ? obj.title : String(obj.title ?? ""),
+		url: typeof obj.url === "string" ? obj.url : String(obj.url ?? ""),
+		visible: Boolean(obj.visible),
+		parentId,
+		parentLabel:
+			typeof obj.parent_label === "string"
+				? obj.parent_label
+				: typeof obj.parentLabel === "string"
+					? obj.parentLabel
+					: "",
+	};
+}
+
+function parseConstraintDims(
+	caller: string,
+	sizeOrWidth: WindowSize | number | null,
+	maybeHeight?: number,
+): { width: number; height: number } {
+	if (sizeOrWidth === null) {
+		return { width: 0, height: 0 };
+	}
+	let width: number;
+	let height: number;
+	if (typeof sizeOrWidth === "number") {
+		width = sizeOrWidth;
+		height = Number(maybeHeight);
+	} else if (sizeOrWidth && typeof sizeOrWidth === "object") {
+		width = sizeOrWidth.width;
+		height = sizeOrWidth.height;
+	} else {
+		throw new VulpiError("invalid_argument", `${caller}: expected size object, numbers, or null`);
+	}
+	if (!Number.isFinite(width) || width < 0 || !Number.isFinite(height) || height < 0) {
+		throw new VulpiError(
+			"invalid_argument",
+			`${caller}: width and height must be non-negative finite numbers`,
+		);
+	}
+	return { width: Math.trunc(width), height: Math.trunc(height) };
 }
 
 function windowIdPayload(windowId: number): string {
@@ -319,6 +457,28 @@ export function getCurrentWindow(labelOrOptions: string | WindowOptions = "main"
 		);
 	}
 
+	async function setMinSizeImpl(
+		sizeOrWidth: WindowSize | number | null,
+		maybeHeight?: number,
+	): Promise<void> {
+		const { width, height } = parseConstraintDims("window.setMinSize", sizeOrWidth, maybeHeight);
+		await invoke(
+			"window.set_min_size",
+			JSON.stringify({ window_id: windowId, width, height }),
+		);
+	}
+
+	async function setMaxSizeImpl(
+		sizeOrWidth: WindowSize | number | null,
+		maybeHeight?: number,
+	): Promise<void> {
+		const { width, height } = parseConstraintDims("window.setMaxSize", sizeOrWidth, maybeHeight);
+		await invoke(
+			"window.set_max_size",
+			JSON.stringify({ window_id: windowId, width, height }),
+		);
+	}
+
 	return {
 		label,
 		windowId,
@@ -382,6 +542,78 @@ export function getCurrentWindow(labelOrOptions: string | WindowOptions = "main"
 				"window.set_fullscreen",
 				JSON.stringify({ window_id: windowId, fullscreen: Boolean(fullscreen) }),
 			);
+		},
+		async setDecorations(decorations: boolean) {
+			await invoke(
+				"window.set_decorations",
+				JSON.stringify({ window_id: windowId, decorations: Boolean(decorations) }),
+			);
+		},
+		async setAlwaysOnTop(alwaysOnTop: boolean) {
+			await invoke(
+				"window.set_always_on_top",
+				JSON.stringify({ window_id: windowId, always_on_top: Boolean(alwaysOnTop) }),
+			);
+		},
+		async setAlwaysOnBottom(alwaysOnBottom: boolean) {
+			await invoke(
+				"window.set_always_on_bottom",
+				JSON.stringify({ window_id: windowId, always_on_bottom: Boolean(alwaysOnBottom) }),
+			);
+		},
+		async setResizable(resizable: boolean) {
+			await invoke(
+				"window.set_resizable",
+				JSON.stringify({ window_id: windowId, resizable: Boolean(resizable) }),
+			);
+		},
+		async setClosable(closable: boolean) {
+			await invoke(
+				"window.set_closable",
+				JSON.stringify({ window_id: windowId, closable: Boolean(closable) }),
+			);
+		},
+		async setMinimizable(minimizable: boolean) {
+			await invoke(
+				"window.set_minimizable",
+				JSON.stringify({ window_id: windowId, minimizable: Boolean(minimizable) }),
+			);
+		},
+		async setMaximizable(maximizable: boolean) {
+			await invoke(
+				"window.set_maximizable",
+				JSON.stringify({ window_id: windowId, maximizable: Boolean(maximizable) }),
+			);
+		},
+		setMinSize: setMinSizeImpl as WindowHandle["setMinSize"],
+		setMaxSize: setMaxSizeImpl as WindowHandle["setMaxSize"],
+		async setIcon(icon: WindowIconInput) {
+			if (!icon || typeof icon !== "object") {
+				throw new VulpiError("invalid_argument", "window.setIcon: icon must be an object");
+			}
+			const pathVal = typeof icon.path === "string" ? icon.path.trim() : "";
+			let rgbaB64 = typeof icon.rgbaBase64 === "string" ? icon.rgbaBase64.trim() : "";
+			if (!rgbaB64 && icon.rgba !== undefined) {
+				const arr = icon.rgba instanceof Uint8Array ? icon.rgba : new Uint8Array(icon.rgba);
+				rgbaB64 = bytesToBase64(arr);
+			}
+			if (!pathVal && !rgbaB64) {
+				throw new VulpiError(
+					"invalid_argument",
+					"window.setIcon: icon requires path, rgba, or rgbaBase64",
+				);
+			}
+			await invoke(
+				"window.set_icon",
+				JSON.stringify({
+					window_id: windowId,
+					...(pathVal ? { path: pathVal } : {}),
+					...(rgbaB64 ? { rgba_b64: rgbaB64, width: icon.width ?? 0, height: icon.height ?? 0 } : {}),
+				}),
+			);
+		},
+		async center() {
+			await invoke("window.center", windowIdPayload(windowId));
 		},
 		async innerSize() {
 			const raw = await invoke<unknown>("window.inner_size", windowIdPayload(windowId));
@@ -477,7 +709,107 @@ export function getCurrentWindow(labelOrOptions: string | WindowOptions = "main"
 		async emit(event: string, payload?: unknown) {
 			await emit(event, payload);
 		},
+		async emitTo(event: string, payload?: unknown) {
+			return emitTo(label, event, payload);
+		},
 	};
+}
+
+function serializeCreateWindowOptions(options: CreateWindowOptions): Record<string, unknown> {
+	if (!options || typeof options !== "object" || typeof options.label !== "string" || options.label.trim().length === 0) {
+		throw new VulpiError("invalid_argument", "window.create: label must be a non-empty string");
+	}
+	const out: Record<string, unknown> = { label: options.label.trim() };
+	if (options.title !== undefined) out.title = options.title;
+	if (options.url !== undefined) out.url = options.url;
+	if (options.width !== undefined) out.width = options.width;
+	if (options.height !== undefined) out.height = options.height;
+	if (options.x !== undefined) out.x = options.x;
+	if (options.y !== undefined) out.y = options.y;
+	if (options.center !== undefined) out.center = Boolean(options.center);
+	if (options.minWidth !== undefined) out.min_width = options.minWidth;
+	if (options.minHeight !== undefined) out.min_height = options.minHeight;
+	if (options.maxWidth !== undefined) out.max_width = options.maxWidth;
+	if (options.maxHeight !== undefined) out.max_height = options.maxHeight;
+	if (options.resizable !== undefined) out.resizable = Boolean(options.resizable);
+	if (options.visible !== undefined) out.visible = Boolean(options.visible);
+	if (options.decorations !== undefined) out.decorations = Boolean(options.decorations);
+	if (options.frameless !== undefined) out.frameless = Boolean(options.frameless);
+	if (options.transparent !== undefined) out.transparent = Boolean(options.transparent);
+	if (options.alwaysOnTop !== undefined) out.always_on_top = Boolean(options.alwaysOnTop);
+	if (options.alwaysOnBottom !== undefined) out.always_on_bottom = Boolean(options.alwaysOnBottom);
+	if (options.maximized !== undefined) out.maximized = Boolean(options.maximized);
+	if (options.fullscreen !== undefined) out.fullscreen = Boolean(options.fullscreen);
+	if (options.focused !== undefined) out.focused = Boolean(options.focused);
+	if (options.closable !== undefined) out.closable = Boolean(options.closable);
+	if (options.minimizable !== undefined) out.minimizable = Boolean(options.minimizable);
+	if (options.maximizable !== undefined) out.maximizable = Boolean(options.maximizable);
+	if (options.customTitlebar !== undefined) out.custom_titlebar = Boolean(options.customTitlebar);
+	if (options.parent !== undefined) out.parent = options.parent;
+	if (options.parentId !== undefined) out.parent_id = options.parentId;
+	return out;
+}
+
+export async function createWindow(options: CreateWindowOptions): Promise<WindowHandle> {
+	const payload = serializeCreateWindowOptions(options);
+	const raw = await invoke<unknown>("window.create", JSON.stringify(payload));
+	const summary = normalizeWindowSummary(raw, "window.create");
+	return getCurrentWindow({ label: summary.label, windowId: summary.windowId });
+}
+
+export async function getAllWindows(): Promise<WindowHandle[]> {
+	const raw = await invoke<unknown>("window.list");
+	const parsed = parseJson<unknown>(raw, "window.list");
+	if (!Array.isArray(parsed)) {
+		throw new VulpiError("invalid_response", "window.list: expected array", { cause: raw });
+	}
+	return parsed.map((entry) => {
+		const summary = normalizeWindowSummary(entry, "window.list");
+		return getCurrentWindow({ label: summary.label, windowId: summary.windowId });
+	});
+}
+
+export async function getByLabel(label: string): Promise<WindowHandle | null> {
+	if (typeof label !== "string" || label.trim().length === 0) {
+		throw new VulpiError("invalid_argument", "getByLabel: label must be a non-empty string");
+	}
+	const raw = await invoke<unknown>(
+		"window.get_by_label",
+		JSON.stringify({ label: label.trim() }),
+	);
+	if (raw === null || raw === "null" || raw === "") {
+		return null;
+	}
+	const summary = normalizeWindowSummary(raw, "window.get_by_label");
+	return getCurrentWindow({ label: summary.label, windowId: summary.windowId });
+}
+
+export class WebviewWindow {
+	readonly label: string;
+	readonly ready: Promise<WindowHandle>;
+
+	constructor(label: string, options: Omit<CreateWindowOptions, "label"> = {}) {
+		if (typeof label !== "string" || label.trim().length === 0) {
+			throw new VulpiError("invalid_argument", "WebviewWindow: label must be a non-empty string");
+		}
+		this.label = label.trim();
+		this.ready = createWindow({ ...options, label: this.label });
+	}
+
+	static async create(
+		label: string,
+		options: Omit<CreateWindowOptions, "label"> = {},
+	): Promise<WindowHandle> {
+		return createWindow({ ...options, label });
+	}
+
+	static async getAll(): Promise<WindowHandle[]> {
+		return getAllWindows();
+	}
+
+	static async getByLabel(label: string): Promise<WindowHandle | null> {
+		return getByLabel(label);
+	}
 }
 
 export async function captureSnapshot(options: CaptureSnapshotOptions = {}): Promise<SnapshotResult> {
