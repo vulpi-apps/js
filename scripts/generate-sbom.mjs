@@ -32,7 +32,7 @@ export const RESERVED_CAPABILITY_SLUGS = new Set([
 	"drag-and-drop",
 ]);
 
-/** Track C and Wave 2 thin IPC client wrappers co-attributed to @medvednikov's V modules. */
+/** Track C, Wave 2, and Wave 4 thin IPC client wrappers co-attributed to @medvednikov's V modules. */
 export const AUTHORIZED_TRACK_C_ADAPTER_SLUGS = new Set([
 	"menu",
 	"dialog",
@@ -41,6 +41,9 @@ export const AUTHORIZED_TRACK_C_ADAPTER_SLUGS = new Set([
 	"tray",
 	"deep-link",
 	"single-instance",
+	"global-shortcut",
+	"autostart",
+	"window-state",
 ]);
 
 function toPurl(name, version) {

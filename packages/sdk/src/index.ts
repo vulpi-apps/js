@@ -236,3 +236,48 @@ export {
 	type SingleInstanceClient,
 	type SingleInstanceStatus,
 } from "@vulpi-apps/plugin-single-instance";
+export {
+	globalShortcut,
+	isRegistered as isGlobalShortcutRegistered,
+	list as listGlobalShortcuts,
+	onShortcutTriggered,
+	register as registerGlobalShortcut,
+	unregister as unregisterGlobalShortcut,
+	unregisterAll as unregisterAllGlobalShortcuts,
+	type GlobalShortcutClient,
+	type RegisterShortcutOptions,
+	type ShortcutEvent,
+	type ShortcutRecord,
+	type ShortcutTriggerState,
+} from "@vulpi-apps/plugin-global-shortcut";
+export {
+	autostart,
+	disable as disableAutostart,
+	enable as enableAutostart,
+	isEnabled as isAutostartEnabled,
+	state as getAutostartState,
+	type AutostartClient,
+	type AutostartOptions,
+	type AutostartStateKind,
+	type AutostartStatus,
+} from "@vulpi-apps/plugin-autostart";
+export {
+	clearWindowState,
+	getWindowState,
+	restoreWindowState,
+	saveWindowState,
+	windowState,
+	type SavedWindowState,
+	type WindowStateClient,
+	type WindowStateTarget,
+} from "@vulpi-apps/plugin-window-state";
+export {
+	Position,
+	moveWindow,
+	positioner,
+	type MoveWindowOptions,
+	type MovedWindowPosition,
+	type PositionPreset,
+	type PositionerClient,
+	type TrayAnchorRect,
+} from "@vulpi-apps/plugin-positioner";
