@@ -15,6 +15,10 @@
       "types": "./dist/window.d.ts",
       "import": "./dist/window.js"
     },
+    "./webview": {
+      "types": "./dist/webview.d.ts",
+      "import": "./dist/webview.js"
+    },
     "./mobile": {
       "types": "./dist/mobile.d.ts",
       "import": "./dist/mobile.js"
