@@ -2,6 +2,42 @@
 
 All notable changes to `@vulpi-apps/*` packages are documented in this file.
 
+## [0.25.0] - 2026-12-25
+
+### Added
+
+- **Streaming binary IPC, HTTP/2 option, and cross-platform WebDriver (`#63`)**: Added
+  `invokeBinaryStream`, `openBinaryChannelStream`, and `binaryStreamResourceUrl` in
+  `@vulpi-apps/api` for streaming binary IPC requests and responses with `AbortSignal` /
+  `cancel()` support. Added `http2?: boolean` across `HttpRequestOptions`, `HttpStreamOptions`,
+  `HttpDownloadOptions`, and `HttpUploadOptions` in `@vulpi-apps/plugin-http`. Extended
+  `@vulpi-apps/automation` with Windows WebView2 `msedgedriver` sessions, major-version
+  compatibility checks (`checkWebView2DriverCompatibility`), and macOS test bridge sessions
+  (`createWindowsWebView2Session`, `createMacOSBridgeSession`).
+- **Mobile NFC plugin and rich notifications (`#64`)**: Added `@vulpi-apps/plugin-nfc` wrapping
+  `nfc.is_available`, `nfc.scan`, `nfc.write`, and `nfc.cancel` plus `textRecord`, `uriRecord`,
+  and `mimeRecord` helpers, and re-exported it from `@vulpi-apps/sdk/nfc`. Extended
+  `@vulpi-apps/plugin-notification` with `sendNotification`, `scheduleNotification`,
+  `pendingNotifications`, `cancelNotifications`, `cancelAllNotifications`, `activeNotifications`,
+  `removeActiveNotifications`, `removeAllActiveNotifications`, `createChannel`, `listChannels`,
+  `removeChannel`, `registerActionTypes`, and `onNotificationReply`. Synced Draft 2020-12
+  `vulpi.config.schema.json` with `vulpi` `v0.25.0`.
+- **Advanced WebView, cookies, downloads, `window.open`, and multi-webview wrappers (`#65`)**:
+  Added `@vulpi-apps/api/webview` subpath export (re-exported from `@vulpi-apps/api` and
+  `@vulpi-apps/window`) covering all 22 `webview.*` commands (`setZoom`, `getZoom`,
+  `setBackgroundColor`, `setUserAgent`, `addInitScript`, `cookies`, `cookiesForUrl`,
+  `setCookie`, `deleteCookie`, `clearBrowsingData`, `setDownloadHandler`, `respondDownload`,
+  `setNewWindowHandler`, `respondNewWindow`, `createChild`, `listChildren`, `setChildBounds`,
+  `setChildAutoResize`, `focusChild`, `setChildVisible`, `navigateChild`, `closeChild`),
+  `ChildWebview`, and download/new-window event listeners. Updated `packages/api/commands.json`
+  to `297` total commands (`296` adapter + `1` builtin) with symmetric parity against `vulpi`
+  `v0.25.0`.
+
+### Changed
+
+- Aligned all 51 workspace packages, `package-lock.json`, bundled schemas, and staged CLI
+  binaries to `0.25.0` (matching `vulpi` `v0.25.0`).
+
 ## [0.24.0] - 2026-12-24
 
 ### Added

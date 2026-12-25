@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/plugin-sql",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "description": "Typed SQLite IPC client for host-declared named statements, blobs, 64-bit integers, and migrations",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,7 +18,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@vulpi-apps/api": "0.24.0"
+    "@vulpi-apps/api": "0.25.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
