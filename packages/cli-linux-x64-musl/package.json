@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/cli-linux-x64-musl",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "description": "Native Vulpi CLI binary wrapper for linux-x64-musl",
   "type": "module",
   "main": "./index.js",

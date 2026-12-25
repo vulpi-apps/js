@@ -1,6 +1,6 @@
 {
   "name": "@vulpi-apps/plugin-deep-link",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "description": "Thin TypeScript IPC client for Vulpi scheme-validated cold-start and push-based deep links",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,7 +18,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@vulpi-apps/api": "0.24.0"
+    "@vulpi-apps/api": "0.25.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
