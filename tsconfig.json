@@ -41,6 +41,7 @@
     { "path": "./packages/plugin-positioner" },
     { "path": "./packages/plugin-sql" },
     { "path": "./packages/plugin-websocket" },
-    { "path": "./packages/plugin-clipboard" }
+    { "path": "./packages/plugin-clipboard" },
+    { "path": "./packages/plugin-nfc" }
   ]
 }

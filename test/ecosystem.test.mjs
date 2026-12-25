@@ -365,11 +365,11 @@ test("all 11 non-reserved @vulpi-apps/plugin-* packages follow core adapter wire
 	}
 });
 
-test("CycloneDX SBOM generation covers all 50 packages and validates cleanly", () => {
+test("CycloneDX SBOM generation covers all 51 packages and validates cleanly", () => {
 	const sbom = generateCycloneDxSbom({ rootDir: ROOT });
 	assert.equal(sbom.bomFormat, "CycloneDX");
 	assert.equal(sbom.specVersion, "1.5");
-	assert.equal(sbom.components.length, 50);
+	assert.equal(sbom.components.length, 51);
 	assert.deepEqual(verifyCycloneDxSbom(sbom), []);
 });
 
