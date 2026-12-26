@@ -154,6 +154,10 @@
     "./nfc": {
       "types": "./dist/nfc.d.ts",
       "import": "./dist/nfc.js"
+    },
+    "./terminal": {
+      "types": "./dist/terminal.d.ts",
+      "import": "./dist/terminal.js"
     }
   },
   "files": [
@@ -185,6 +189,7 @@
     "@vulpi-apps/plugin-single-instance": "0.25.0",
     "@vulpi-apps/plugin-sql": "0.25.0",
     "@vulpi-apps/plugin-storage": "0.25.0",
+    "@vulpi-apps/plugin-terminal": "0.25.0",
     "@vulpi-apps/plugin-tray": "0.25.0",
     "@vulpi-apps/plugin-updater": "0.25.0",
     "@vulpi-apps/plugin-websocket": "0.25.0",

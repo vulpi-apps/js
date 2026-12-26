@@ -42,6 +42,7 @@
     { "path": "./packages/plugin-sql" },
     { "path": "./packages/plugin-websocket" },
     { "path": "./packages/plugin-clipboard" },
-    { "path": "./packages/plugin-nfc" }
+    { "path": "./packages/plugin-nfc" },
+    { "path": "./packages/plugin-terminal" }
   ]
 }
