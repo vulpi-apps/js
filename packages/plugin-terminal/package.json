@@ -1,0 +1,36 @@
+{
+  "name": "@vulpi-apps/plugin-terminal",
+  "version": "0.25.0",
+  "description": "Typed TypeScript IPC client for Vulpi's first-party PTY terminal plugin powered by libwitty-vt and built-in V VT engine",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@vulpi-apps/api": "0.25.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vulpi-apps/js.git",
+    "directory": "packages/plugin-terminal"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

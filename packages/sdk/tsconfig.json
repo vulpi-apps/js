@@ -32,6 +32,7 @@
     { "path": "../plugin-websocket" },
     { "path": "../plugin-clipboard" },
     { "path": "../plugin-nfc" },
+    { "path": "../plugin-terminal" },
     { "path": "../test" },
     { "path": "../window" }
   ],
